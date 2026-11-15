@@ -78,7 +78,7 @@ export const InvoiceProvider = ({ children }) => {
     }
   }, []);
 
-  // Update invoice metadata
+  // Update invoice details and line items
   const updateInvoice = useCallback(async (id, invoiceData) => {
     try {
       if (!window?.api?.updateInvoice) {
@@ -91,7 +91,7 @@ export const InvoiceProvider = ({ children }) => {
       }
 
       const updated = response.data;
-      setInvoices(invoices.map(inv => inv.id === id ? updated : inv));
+      setInvoices(prevInvoices => prevInvoices.map(inv => inv.id === id ? updated : inv));
       if (currentInvoice?.id === id) {
         setCurrentInvoice(updated);
       }
@@ -101,7 +101,7 @@ export const InvoiceProvider = ({ children }) => {
       setError(message);
       throw err;
     }
-  }, [invoices, currentInvoice]);
+  }, [currentInvoice]);
 
   // Delete invoice
   const deleteInvoice = useCallback(async (id) => {

@@ -134,13 +134,6 @@ const AddProductForm = ({ onProductAdded, editingProduct }) => {
       setFormError('Selling rate cannot be greater than MRP');
       return;
     }
-    if (!batchForm.expiry_date) {
-      setFormError('Expiry date is required');
-      return;
-    }
-
-
-
     // Check for duplicate batch number
     if (
       formData.batches.find(
@@ -259,30 +252,28 @@ const AddProductForm = ({ onProductAdded, editingProduct }) => {
         }
       });
       
-      // Reset form
-      if (!isEditMode) {
-        setFormData({
-          name: '',
-          product_type: 'tablet',
-          hsn: null,
-          generic_name: '',
-          manufacturer: '',
-          salt_composition: '',
-          min_stock_level: '',
-          unit: 'pc',
-          description: '',
-          batches: [],
-        });
-        setBatchForm({
-          batch_number: '',
-          mrp: '',
-          selling_rate: '',
-          cost_price: '',
-          quantity: '',
-          expiry_date: '',
-        });
-        setPriceComparisonMsg('');
-      }
+      // Return to a clean form after both adding and updating a product.
+      setFormData({
+        name: '',
+        product_type: 'tablet',
+        hsn: null,
+        generic_name: '',
+        manufacturer: '',
+        salt_composition: '',
+        min_stock_level: '',
+        unit: 'pc',
+        description: '',
+        batches: [],
+      });
+      setBatchForm({
+        batch_number: '',
+        mrp: '',
+        selling_rate: '',
+        cost_price: '',
+        quantity: '',
+        expiry_date: '',
+      });
+      setPriceComparisonMsg('');
 
 
       if (onProductAdded) {

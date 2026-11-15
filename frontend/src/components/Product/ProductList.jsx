@@ -69,6 +69,13 @@ const ProductList = ({ onEdit, onDelete }) => {
     return mrps.length > 0 ? Math.max(...mrps) : null;
   };
 
+  const getSellingRateRange = (batches) => {
+    if (!batches || !Array.isArray(batches)) return null;
+    const rates = batches.map(b => parseFloat(b.selling_rate)).filter(rate => rate > 0);
+    if (rates.length === 0) return null;
+    return [Math.min(...rates), Math.max(...rates)];
+  };
+
   // Toggle batch details view
   const toggleBatches = (productId) => {
     setExpandedBatches(prev => ({
@@ -108,6 +115,7 @@ const ProductList = ({ onEdit, onDelete }) => {
                 <th className="table-body">Generic</th>
                 <th className="table-body text-right">Total Qty</th>
                 <th className="table-body text-center">MRP Range</th>
+                <th className="table-body text-center">Selling Rate</th>
                 <th className="table-body text-center">Batches</th>
                 <th className="table-body text-center">Actions</th>
               </tr>
@@ -120,6 +128,7 @@ const ProductList = ({ onEdit, onDelete }) => {
                 const totalQty = getTotalQuantity(product.batches);
                 const minMrp = getMinMRP(product.batches);
                 const maxMrp = getMaxMRP(product.batches);
+                const sellingRateRange = getSellingRateRange(product.batches);
                 const isExpanded = expandedBatches[product.id];
 
                 return (
@@ -162,6 +171,19 @@ const ProductList = ({ onEdit, onDelete }) => {
                         )}
                       </td>
                       <td className="table-body text-center">
+                        {sellingRateRange ? (
+                          <div className="text-sm">
+                            {sellingRateRange[0] === sellingRateRange[1] ? (
+                              <span className="font-medium">₹{sellingRateRange[0].toFixed(2)}</span>
+                            ) : (
+                              <span className="font-medium">₹{sellingRateRange[0].toFixed(2)} - ₹{sellingRateRange[1].toFixed(2)}</span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-gray-400">-</span>
+                        )}
+                      </td>
+                      <td className="table-body text-center">
                         <span className="badge badge-success">
                           {product.batches?.length || 0}
                         </span>
@@ -194,7 +216,7 @@ const ProductList = ({ onEdit, onDelete }) => {
                     {/* Batch Details Row */}
                     {isExpanded && product.batches && product.batches.length > 0 && (
                       <tr className="bg-gray-50">
-                        <td colSpan="8" className="py-4">
+                        <td colSpan="9" className="py-4">
                           <div className="ml-8">
                             <h4 className="font-semibold mb-4 text-gray-900">Batch Details</h4>
                             <div className="space-y-3">
@@ -258,7 +280,7 @@ const ProductList = ({ onEdit, onDelete }) => {
 
                     {isExpanded && (!product.batches || product.batches.length === 0) && (
                       <tr className="bg-gray-50">
-                        <td colSpan="8" className="py-4 text-center text-gray-500">
+                        <td colSpan="9" className="py-4 text-center text-gray-500">
                           No batches found
                         </td>
                       </tr>

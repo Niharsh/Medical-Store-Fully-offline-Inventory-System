@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import AddProductForm from '../components/Product/AddProductForm';
 import ProductList from '../components/Product/ProductList';
 import { useProducts } from '../context/ProductContext';
@@ -6,7 +6,7 @@ import { useProducts } from '../context/ProductContext';
 const Inventory = () => {
   const { deleteProduct } = useProducts();
   const [editingProduct, setEditingProduct] = useState(null);
-  const [showEditModal, setShowEditModal] = useState(false);
+  const editFormRef = useRef(null);
 
   const handleProductAdded = () => {
     setEditingProduct(null);
@@ -16,7 +16,7 @@ const Inventory = () => {
   const handleEdit = (product) => {
     console.log('📝 Edit product:', product);
     setEditingProduct(product);
-    setShowEditModal(true);
+    editFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handleDelete = async (productId) => {
@@ -42,10 +42,12 @@ const Inventory = () => {
     <div className="space-y-8">
 
       {/* Product creation FORM */}
-      <AddProductForm
-        onProductAdded={handleProductAdded}
-        editingProduct={editingProduct}
-      />
+      <div ref={editFormRef}>
+        <AddProductForm
+          onProductAdded={handleProductAdded}
+          editingProduct={editingProduct}
+        />
+      </div>
         
 
       {/* Inventory LIST (MUST be outside the form) */}

@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useProducts } from '../context/ProductContext';
 import { useInvoices } from '../context/InvoiceContext';
 import { useSalesBills } from '../context/SalesBillsContext';
 import { usePurchaseBills } from '../context/PurchaseBillsContext';
 import PurchasesTable from '../components/SalesAndPurchases/PurchasesTable';
+import SalesTable from '../components/SalesAndPurchases/SalesTable';
 import PurchasesForm from '../components/SalesAndPurchases/PurchasesForm';
+import PurchaseInvoiceImport from '../components/SalesAndPurchases/PurchaseInvoiceImport';
 
 /**
  * Dashboard Page - Overview of medical store inventory and billing
@@ -18,10 +20,18 @@ import PurchasesForm from '../components/SalesAndPurchases/PurchasesForm';
  * All data from API - no business logic in frontend
  */
 const Dashboard = () => {
-  const { products, loading: productsLoading, fetchProducts } = useProducts();
+  const { products, fetchProducts } = useProducts();
   const { invoices, fetchInvoices } = useInvoices();
-  const { summary: salesSummary, fetchSummary: fetchSalesSummary } = useSalesBills();
-  const { summary: purchaseSummary, fetchSummary: fetchPurchasesSummary } = usePurchaseBills();
+  const {
+    summary: salesSummary,
+    summaryError: salesSummaryError,
+    fetchSummary: fetchSalesSummary,
+  } = useSalesBills();
+  const {
+    summary: purchaseSummary,
+    summaryError: purchaseSummaryError,
+    fetchSummary: fetchPurchasesSummary,
+  } = usePurchaseBills();
   const [stats, setStats] = useState({
     totalProducts: 0,
     recentInvoices: 0,
@@ -39,7 +49,7 @@ const Dashboard = () => {
   const [salesPurchasesPeriod, setSalesPurchasesPeriod] = useState('month');
 
   // Fetch low stock items from SQLite via IPC
-  const fetchLowStockItems = async () => {
+  const fetchLowStockItems = useCallback(async () => {
     setLowStockLoading(true);
     setLowStockError('');
     try {
@@ -64,7 +74,7 @@ const Dashboard = () => {
     } finally {
       setLowStockLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchProducts();
@@ -72,7 +82,14 @@ const Dashboard = () => {
     fetchLowStockItems();
     fetchSalesSummary(salesPurchasesPeriod);
     fetchPurchasesSummary(salesPurchasesPeriod);
-  }, [salesPurchasesPeriod]);
+  }, [
+    fetchProducts,
+    fetchInvoices,
+    fetchLowStockItems,
+    fetchSalesSummary,
+    fetchPurchasesSummary,
+    salesPurchasesPeriod,
+  ]);
 
   // Fetch expiring batches from SQLite via IPC
   const fetchExpiringBatches = async (months) => {
@@ -164,6 +181,13 @@ const Dashboard = () => {
       return <span className="inline-block px-2 py-1 text-xs font-bold bg-red-600 text-white rounded">CRITICAL</span>;
     }
     return <span className="inline-block px-2 py-1 text-xs font-bold bg-yellow-600 text-white rounded">WARNING</span>;
+  };
+
+  const handlePurchaseImportComplete = async () => {
+    await Promise.all([
+      fetchLowStockItems(),
+      fetchPurchasesSummary(salesPurchasesPeriod),
+    ]);
   };
 
   return (
@@ -382,8 +406,8 @@ const Dashboard = () => {
           </div>
         </div>
 
-        {/* 4-Card Summary */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+        {/* Sales and purchase totals are shown separately to avoid mixing cash flows. */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-6 mb-8">
           <div className="bg-green-50 border-l-4 border-green-600 p-6 rounded-lg shadow">
             <div className="flex items-center justify-between">
               <div>
@@ -407,8 +431,8 @@ const Dashboard = () => {
           <div className="bg-emerald-50 border-l-4 border-emerald-600 p-6 rounded-lg shadow">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-gray-600 text-sm mb-2">Total Amount Paid</p>
-                <p className="text-4xl font-bold text-emerald-600">₹{(parseFloat(salesSummary.total_paid || 0) + parseFloat(purchaseSummary.total_paid || 0)).toFixed(2)}</p>
+                <p className="text-gray-600 text-sm mb-2">Sales Amount Paid</p>
+                <p className="text-4xl font-bold text-emerald-600">₹{parseFloat(salesSummary.total_paid || 0).toFixed(2)}</p>
               </div>
               <div className="text-5xl opacity-20">💰</div>
             </div>
@@ -417,19 +441,56 @@ const Dashboard = () => {
           <div className="bg-orange-50 border-l-4 border-orange-600 p-6 rounded-lg shadow">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-gray-600 text-sm mb-2">Total Amount Due</p>
-                <p className="text-4xl font-bold text-orange-600">₹{(parseFloat(salesSummary.total_due || 0) + parseFloat(purchaseSummary.total_due || 0)).toFixed(2)}</p>
+                <p className="text-gray-600 text-sm mb-2">Sales Amount Due</p>
+                <p className="text-4xl font-bold text-orange-600">₹{parseFloat(salesSummary.total_due || 0).toFixed(2)}</p>
+              </div>
+              <div className="text-5xl opacity-20">📋</div>
+            </div>
+          </div>
+
+          <div className="bg-teal-50 border-l-4 border-teal-600 p-6 rounded-lg shadow">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-gray-600 text-sm mb-2">Purchase Amount Paid</p>
+                <p className="text-4xl font-bold text-teal-600">₹{parseFloat(purchaseSummary.total_paid || 0).toFixed(2)}</p>
+              </div>
+              <div className="text-5xl opacity-20">💰</div>
+            </div>
+          </div>
+
+          <div className="bg-orange-50 border-l-4 border-orange-600 p-6 rounded-lg shadow">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-gray-600 text-sm mb-2">Purchase Amount Due</p>
+                <p className="text-4xl font-bold text-orange-600">₹{parseFloat(purchaseSummary.total_due || 0).toFixed(2)}</p>
               </div>
               <div className="text-5xl opacity-20">📋</div>
             </div>
           </div>
         </div>
 
+        {(salesSummaryError || purchaseSummaryError) && (
+          <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded mb-6">
+            {salesSummaryError && <p>Sales summary: {salesSummaryError}</p>}
+            {purchaseSummaryError && <p>Purchase summary: {purchaseSummaryError}</p>}
+          </div>
+        )}
+
+        <div className="mb-8">
+          <h3 className="text-xl font-semibold mb-4">Sales Invoices</h3>
+          <SalesTable period={salesPurchasesPeriod} />
+        </div>
+
         {/* Purchase Management Section */}
         <div className="space-y-8">
           <div>
             <h3 className="text-xl font-semibold mb-4">Purchase Management</h3>
-            <PurchasesForm onSuccess={() => {}} />
+            <PurchaseInvoiceImport onImportComplete={handlePurchaseImportComplete} />
+          </div>
+
+          <div>
+            <h3 className="text-xl font-semibold mb-4">Enter Purchase Manually</h3>
+            <PurchasesForm onSuccess={() => fetchPurchasesSummary(salesPurchasesPeriod)} />
           </div>
 
           <div>
@@ -445,4 +506,3 @@ const Dashboard = () => {
 };
 
 export default Dashboard;
-

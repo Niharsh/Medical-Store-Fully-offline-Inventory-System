@@ -13,6 +13,7 @@ const InvoiceDetail = () => {
   const [invoice, setInvoice] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     const fetchInvoice = async () => {
@@ -36,7 +37,7 @@ const InvoiceDetail = () => {
 
   const handlePrint = async () => {
     try {
-      const result = await window.api.printInvoice();
+      const result = await window.api.printInvoice(invoice.id);
       if (!result?.success) {
         console.error('[print] Failed:', result?.message);
         alert('Could not generate PDF:\n' + (result?.message || 'Unknown error'));
@@ -44,6 +45,30 @@ const InvoiceDetail = () => {
     } catch (err) {
       console.error('[print] IPC error:', err);
       alert('Unexpected error while printing.');
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!window.confirm('Are you sure you want to delete this invoice? This will restore the stock. This action cannot be undone.')) {
+      return;
+    }
+
+    setDeleting(true);
+    try {
+      if (!window?.api?.deleteInvoice) {
+        throw new Error('window.api.deleteInvoice not available');
+      }
+      const response = await window.api.deleteInvoice(invoice.id);
+      if (response && response.success === false) {
+        throw new Error(response.message || 'Failed to delete invoice');
+      }
+      alert('Invoice deleted successfully and stock has been restored.');
+      navigate('/billing');
+    } catch (err) {
+      setError(err.message || 'Failed to delete invoice');
+      console.error('[delete] Error:', err);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -69,6 +94,14 @@ const InvoiceDetail = () => {
             </button>
             <button onClick={handlePrint} className="btn-primary">
               🖨 Print Invoice
+            </button>
+            <button 
+              onClick={handleDelete} 
+              disabled={deleting}
+              className="btn-danger"
+              title="Delete invoice and restore stock"
+            >
+              {deleting ? '🗑 Deleting...' : '🗑 Delete Invoice'}
             </button>
           </div>
         </div>

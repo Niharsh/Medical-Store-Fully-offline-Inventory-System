@@ -89,16 +89,6 @@ const InvoicePrint = ({ invoice, shop }) => {
   // Guard: Only render if we have required data
   if (!invoice || !shop) return null;
 
-  // Format expiry date as MM/YY
-  const formatExpiry = (dateStr) => {
-    if (!dateStr) return '-';
-    const parts = dateStr.split('-');
-    if (parts.length === 3) {
-      return parts[1] + '/' + parts[2].substring(0, 2);
-    }
-    return dateStr;
-  };
-
   // Calculate item-level totals
   const subtotal = (invoice.items || []).reduce((sum, item) => {
     const itemTotal = parseFloat(item.subtotal) || 0;
@@ -150,24 +140,30 @@ const InvoicePrint = ({ invoice, shop }) => {
   const invoiceDate = new Date(invoice.created_at);
   const dateStr = `${String(invoiceDate.getDate()).padStart(2, '0')}/${String(invoiceDate.getMonth() + 1).padStart(2, '0')}/${invoiceDate.getFullYear()}`;
 
-  const isWholesale = invoice.buyer_store_name || invoice.buyer_address || invoice.buyer_phone || invoice.buyer_dl_number;
-
   const itemsPerPage = 12;
+  const invoiceItems = invoice.items || [];
   const itemPages = [];
-  for (let i = 0; i < (invoice.items || []).length; i += itemsPerPage) {
-    itemPages.push((invoice.items || []).slice(i, i + itemsPerPage));
+  for (let i = 0; i < invoiceItems.length; i += itemsPerPage) {
+    itemPages.push(invoiceItems.slice(i, i + itemsPerPage));
   }
+  if (itemPages.length === 0) itemPages.push([]);
+  const isMultiSection = itemPages.length > 1;
 
   return (
-    <div className="invoice-print thermal-invoice">
+    <div className={`invoice-print thermal-invoice${isMultiSection ? ' multi-section-invoice' : ''}`}>
+      {itemPages.map((pageItems, pageIndex) => (
+        <section
+          className={`thermal-invoice-page${isMultiSection ? ' multi-section-page' : ''}`}
+          key={`invoice-page-${pageIndex + 1}`}
+        >
       {/* ═══════════════════════════════════════════════════════════
           THERMAL INVOICE HEADER - Half A4 Format (148mm width)
           ═══════════════════════════════════════════════════════════ */}
       <div className="thermal-header">
         <div className="thermal-header-wrapper" style={{ display: 'flex', justifyContent: 'space-between', gap: '2mm' }}>
-          <div className="thermal-header-left" style={{ width: '48%', maxWidth: '48%', wordBreak: 'break-word', fontSize: '7px', lineHeight: '1.4' }}>
-            <div className="thermal-shop-name" style={{ fontSize: '9px', fontWeight: 'bold', marginBottom: '1px' }}>{shop.shop_name || shop.name || 'MEDICAL STORE'}</div>
-            <div className="thermal-shop-details" style={{ fontSize: '7px', lineHeight: '1.3', margin: '0' }}>
+          <div className="thermal-header-left" style={{ width: '48%', maxWidth: '48%', wordBreak: 'break-word', fontSize: '9px', lineHeight: '1.4' }}>
+            <div className="thermal-shop-name" style={{ fontSize: '11px', fontWeight: 'bold', marginBottom: '1px' }}>{shop.shop_name || shop.name || 'MEDICAL STORE'}</div>
+            <div className="thermal-shop-details" style={{ fontSize: '9px', lineHeight: '1.3', margin: '0' }}>
               {shop.address && <div style={{ maxWidth: '100%', wordBreak: 'break-word' }}>{shop.address}</div>}
               {shop.phone && <div>Ph.No.: {shop.phone}</div>}
               {shop.dl_number && <div>D.L.No.: {shop.dl_number}</div>}
@@ -175,8 +171,8 @@ const InvoicePrint = ({ invoice, shop }) => {
             </div>
           </div>
 
-          <div className="thermal-header-right" style={{ width: '48%', maxWidth: '48%', textAlign: 'right', wordBreak: 'break-word', fontSize: '7px', lineHeight: '1.4' }}>
-            <div style={{ fontSize: '7px', lineHeight: '1.3' }}>
+          <div className="thermal-header-right" style={{ width: '48%', maxWidth: '48%', textAlign: 'right', wordBreak: 'break-word', fontSize: '9px', lineHeight: '1.4' }}>
+            <div style={{ fontSize: '9px', lineHeight: '1.3' }}>
               <div><span style={{ fontWeight: 'bold' }}>Bill To:</span> <span>{invoice.customer_name}</span></div>
               {invoice.customer_phone && <div style={{ marginTop: '2px' }}><span style={{ fontWeight: 'bold' }}>Ph.No:</span> <span>{invoice.customer_phone}</span></div>}
               {invoice.customer_dl_number && invoice.customer_dl_number.trim() !== '' && (
@@ -192,10 +188,10 @@ const InvoicePrint = ({ invoice, shop }) => {
         </div>
 
         {/* TAX INVOICE Title - Centered, between address blocks and invoice meta */}
-        <div style={{ fontSize: '10px', fontWeight: 'bold', padding: '2px 0', margin: '2px 0', borderTop: '1px solid #000', borderBottom: '1px solid #000', textAlign: 'center', textTransform: 'uppercase' }}>TAX INVOICE</div>
+        <div style={{ fontSize: '12px', fontWeight: 'bold', padding: '2px 0', margin: '2px 0', borderTop: '1px solid #000', borderBottom: '1px solid #000', textAlign: 'center', textTransform: 'uppercase' }}>TAX INVOICE</div>
 
         {/* Invoice Meta - Two column layout */}
-        <table className="thermal-invoice-meta" style={{ fontSize: '7.5px' }}>
+        <table className="thermal-invoice-meta" style={{ fontSize: '9px' }}>
           <tbody>
             <tr>
               <td className="meta-label">Invoice No:</td>
@@ -211,57 +207,55 @@ const InvoicePrint = ({ invoice, shop }) => {
 
       {/* ═══════════════════════════════════════════════════════════
           SECTION 3: ITEMS TABLE - Thermal printer optimized
-          Column Order: S.No | Qty | Product Name | Batch | Exp | HSN | MRP | Rate | Disc% | GST% | Amount
+          Column Order: S.No | Description | HSN | MRP | Qty | Rate | Taxable | Net Amount
           ═══════════════════════════════════════════════════════════ */}
       <table className="thermal-items-table">
         <thead>
           <tr className="thermal-items-header">
-            <th className="thermal-col-sno">Sn.</th>
-            <th className="thermal-col-qty">Qty</th>
-            <th className="thermal-col-product">Product</th>
-            <th className="thermal-col-batch">Batch</th>
-            <th className="thermal-col-exp">Exp.</th>
+            <th className="thermal-col-sno">S.No</th>
+            <th className="thermal-col-product">Description of Goods</th>
             <th className="thermal-col-hsn">HSN</th>
             <th className="thermal-col-mrp">MRP</th>
+            <th className="thermal-col-qty">Qty</th>
             <th className="thermal-col-rate">Rate</th>
-            <th className="thermal-col-disc">Disc%</th>
-            <th className="thermal-col-gst">GST%</th>
-            <th className="thermal-col-amount">Amount</th>
+            <th className="thermal-col-taxable">Taxable</th>
+            <th className="thermal-col-amount">Net Amount</th>
           </tr>
         </thead>
         <tbody>
-          {(invoice.items || []).map((item, idx) => {
-            const itemNumber = idx + 1;
-            const itemQty = parseFloat(item.quantity || 0);
+          {pageItems.map((item, idx) => {
+            const itemNumber = pageIndex * itemsPerPage + idx + 1;
+            // Quantity is now always populated (via LEFT JOIN with products table in DB)
+            const itemQty = parseInt(item.quantity || 0);
             const itemSubtotal = parseFloat(item.subtotal || 0);
             const itemDiscount = (itemSubtotal * parseFloat(item.discount_percent || 0)) / 100;
             const itemTaxable = itemSubtotal - itemDiscount;
             const itemGst = (itemTaxable * parseFloat(item.gst_percent || 0)) / 100;
             // For returns, negate the amount (shows as credit/refund)
             const itemTotal = item.is_return ? -(itemTaxable + itemGst) : (itemTaxable + itemGst);
-
             return (
               <tr key={item.id || idx} className={`thermal-item-row ${item.is_return ? 'thermal-return-item' : ''}`}>
                 <td className="thermal-col-sno">{itemNumber}{item.is_return ? 'R' : ''}</td>
-                <td className="thermal-col-qty">{item.is_return ? '-' : ''}{itemQty}</td>
                 <td className="thermal-col-product">
                   <div className="product-name">
-                    {item.product_name && String(item.product_name).trim()}
-                    {item.is_return && <span className="return-badge"> [RETURN]</span>}
+                    {item.product_name ? String(item.product_name).trim() : ''}
+                    {!!item.is_return && (
+                      <span className="inv-return-badge"> [RETURN]</span>
+                    )}
                   </div>
-                  {item.is_return && item.return_reason && (
+                  {!!item.is_return && !!item.return_reason && (
                     <div className="return-reason" style={{ fontSize: '0.7em', color: '#666' }}>
                       ({item.return_reason})
                     </div>
                   )}
                 </td>
-                <td className="thermal-col-batch">{item.batch_number || '-'}</td>
-                <td className="thermal-col-exp" style={{ whiteSpace: 'nowrap', minWidth: '34px', width: '34px', fontSize: '7px', padding: '1.5px 2px' }}>{formatExpiry(item.expiry_date)}</td>
                 <td className="thermal-col-hsn">{item.hsn_code || '-'}</td>
-                <td className="thermal-col-mrp">₹{parseFloat(item.mrp || 0).toFixed(2)}</td>
-                <td className="thermal-col-rate">₹{parseFloat(item.selling_rate || 0).toFixed(2)}</td>
-                <td className="thermal-col-disc">{parseFloat(item.discount_percent || 0).toFixed(1)}</td>
-                <td className="thermal-col-gst">{parseFloat(item.gst_percent || 0).toFixed(1)}</td>
+                <td className="thermal-col-mrp">{item.mrp && parseFloat(item.mrp) > 0 ? '₹' + parseFloat(item.mrp).toFixed(2) : '-'}</td>
+                <td className="thermal-col-qty">
+                  {item.is_return ? `-${itemQty}` : itemQty}
+                </td>
+                <td className="thermal-col-rate">{item.selling_rate && parseFloat(item.selling_rate) > 0 ? '₹' + parseFloat(item.selling_rate).toFixed(2) : '-'}</td>
+                <td className="thermal-col-taxable">₹{itemTaxable.toFixed(2)}</td>
                 <td className={`thermal-col-amount ${item.is_return ? 'return-amount' : ''}`}>
                   ₹{Math.abs(itemTotal).toFixed(2)}{item.is_return ? ' CR' : ''}
                 </td>
@@ -271,9 +265,16 @@ const InvoicePrint = ({ invoice, shop }) => {
         </tbody>
       </table>
 
+      {pageIndex < itemPages.length - 1 && (
+        <div className="thermal-continuation">
+          To be continued on next page...
+        </div>
+      )}
+
       {/* ═══════════════════════════════════════════════════════════
           SECTION 4: THERMAL FOOTER - Summary and Totals
           ═══════════════════════════════════════════════════════════ */}
+      {pageIndex === itemPages.length - 1 && (
       <div className="thermal-footer">
         <table className="thermal-summary-table">
           <tbody>
@@ -322,18 +323,14 @@ const InvoicePrint = ({ invoice, shop }) => {
           <strong>Amt in Words:</strong> {amountInWords}
         </div>
 
-        {/* Terms & Conditions */}
-        <div className="thermal-terms-conditions">
-          <strong>Terms & Conditions:</strong>
-          <p>• Goods once sold will not be taken back or exchanged.</p>
-          <p>• Bills not paid due date will attract 24% interest.</p>
-        </div>
-
         {/* Footer Text */}
         <div className="thermal-footer-text">
           Thank You - Visit Again!
         </div>
       </div>
+      )}
+        </section>
+      ))}
     </div>
   );
 };

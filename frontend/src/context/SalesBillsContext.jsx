@@ -7,9 +7,10 @@ export const SalesBillsProvider = ({ children }) => {
   const [summary, setSummary] = useState({ total_sales: 0, total_paid: 0, total_due: 0, bill_count: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [summaryError, setSummaryError] = useState(null);
 
   // Fetch all sales bills from SQLite
-  const fetchSalesBills = useCallback(async (params = {}) => {
+  const fetchSalesBills = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -22,30 +23,24 @@ export const SalesBillsProvider = ({ children }) => {
         throw new Error(response.message || 'Failed to fetch sales bills');
       }
 
-      const data = response.data?.results || response.data || [];
-      setSalesBills(Array.isArray(data) ? data : []);
-
-      // Calculate summary from bills
-      const total_sales = data.reduce((sum, bill) => sum + parseFloat(bill.total_amount || 0), 0);
-      setSummary({
-        total_sales,
-        total_paid: 0,
-        total_due: 0,
-        bill_count: data.length,
-      });
+      const data = response?.data?.results || response?.data || [];
+      if (!Array.isArray(data)) {
+        throw new Error('Invalid sales bills response');
+      }
+      setSalesBills(data);
     } catch (err) {
       const message = err.message || 'Failed to fetch sales bills';
       setError(message);
       console.error('[SalesBillsContext] fetchSalesBills error:', err);
+      setSalesBills([]);
     } finally {
       setLoading(false);
     }
   }, []);
 
   // Fetch sales summary from SQLite via IPC
-  const fetchSummary = useCallback(async (period = 'month', date = null) => {
-    setLoading(true);
-    setError(null);
+  const fetchSummary = useCallback(async (period = 'month') => {
+    setSummaryError(null);
     try {
       if (!window?.api?.getSalesOverview) {
         throw new Error('window.api.getSalesOverview not available');
@@ -64,7 +59,7 @@ export const SalesBillsProvider = ({ children }) => {
       });
     } catch (err) {
       const message = err.message || 'Failed to fetch sales summary';
-      setError(message);
+      setSummaryError(message);
       console.error('[SalesBillsContext] fetchSummary error:', err);
       // Set safe defaults on error
       setSummary({
@@ -73,26 +68,33 @@ export const SalesBillsProvider = ({ children }) => {
         total_due: 0,
         bill_count: 0,
       });
-    } finally {
-      setLoading(false);
     }
   }, []);
 
-  // Update amount paid (note: not persisted in local SQLite yet)
+  // Persist the payment and keep the dashboard list in sync.
   const updateAmountPaid = useCallback(async (billId, amountPaid) => {
     try {
-      // For now, this updates local state only
-      // Full implementation would persist to SQLite
-      setSalesBills(salesBills.map(bill =>
-        bill.id === billId ? { ...bill, amount_paid: amountPaid } : bill
-      ));
-      return { id: billId, amount_paid: amountPaid };
+      if (!window?.api?.updateInvoicePayment) {
+        throw new Error('window.api.updateInvoicePayment not available');
+      }
+      const response = await window.api.updateInvoicePayment(billId, amountPaid);
+      if (response?.success === false) {
+        throw new Error(response.message || 'Failed to update invoice payment');
+      }
+      const updatedBill = response?.data;
+      if (!updatedBill) {
+        throw new Error('Invoice payment update returned no invoice');
+      }
+      setSalesBills(prevBills =>
+        prevBills.map(bill => bill.id === billId ? updatedBill : bill)
+      );
+      return updatedBill;
     } catch (err) {
       const message = err.message || 'Failed to update amount paid';
       setError(message);
       throw err;
     }
-  }, [salesBills]);
+  }, []);
 
   // Search sales bills (local filtering)
   const searchSalesBills = useCallback(async (searchTerm) => {
@@ -111,6 +113,7 @@ export const SalesBillsProvider = ({ children }) => {
       summary,
       loading,
       error,
+      summaryError,
       fetchSalesBills,
       fetchSummary,
       updateAmountPaid,

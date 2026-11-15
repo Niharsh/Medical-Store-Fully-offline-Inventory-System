@@ -136,50 +136,40 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const rotateRecoveryKey = async (currentPassword) => {
+    if (!window?.api?.rotateOwnerRecoveryKey) {
+      throw new Error('Recovery key API not available');
+    }
+    const response = await window.api.rotateOwnerRecoveryKey(currentPassword);
+    if (!response?.success) {
+      throw new Error(response?.message || 'Failed to replace recovery key');
+    }
+    return response.data.recoveryKey;
+  };
+
+  const resetPasswordWithRecoveryKey = async (recoveryKey, newPassword) => {
+    if (!window?.api?.resetOwnerPasswordWithRecoveryKey) {
+      throw new Error('Password recovery API not available');
+    }
+    const response = await window.api.resetOwnerPasswordWithRecoveryKey(
+      recoveryKey,
+      newPassword,
+    );
+    if (!response?.success) {
+      throw new Error(response?.message || 'Failed to reset password');
+    }
+
+    localStorage.removeItem('offline_session');
+    setOwner(null);
+    setError(null);
+  };
+
   // Logout
   const logout = () => {
     localStorage.removeItem('offline_session');
     setOwner(null);
     setError(null);
     console.log('[auth] Logged out');
-  };
-
-  // Reset password with recovery code (offline-friendly)
-  const resetPasswordWithRecoveryCode = async (username, recoveryCode, newPassword) => {
-    try {
-      setError(null);
-    
-      if (!window?.api?.resetPasswordRecovery) {
-        throw new Error('IPC API not available');
-      }
-    
-      const response = await window.api.resetPasswordRecovery(
-        username,
-        recoveryCode,
-        newPassword
-      );
-    
-      if (!response.success) {
-        throw new Error(response.message || 'Password reset failed');
-      }
-    
-      // ✅ DO NOT auto-login after reset
-      // ✅ DO NOT setOwner() - would trigger Dashboard redirect
-      // ✅ DO NOT save offline_session - user must login fresh
-    
-      // Clear any existing stale session just in case
-      localStorage.removeItem('offline_session');
-    
-      console.log('[auth] Password reset successful');
-    
-      // Return success flag so ForgotPasswordPage can navigate to /login
-      return { success: true, message: 'Password reset successfully' };
-    
-    } catch (err) {
-      const errorMsg = err.message || 'Password reset failed';
-      setError(errorMsg);
-      throw err;
-    }
   };
 
 
@@ -192,8 +182,9 @@ export const AuthProvider = ({ children }) => {
     setError,
     register,
     login,
+    rotateRecoveryKey,
+    resetPasswordWithRecoveryKey,
     logout,
-    resetPasswordWithRecoveryCode,
     isAuthenticated: !!owner,
   };
 

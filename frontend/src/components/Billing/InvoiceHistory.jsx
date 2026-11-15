@@ -1,12 +1,13 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useInvoices } from '../../context/InvoiceContext';
 import LoadingSpinner from '../Common/LoadingSpinner';
 import ErrorAlert from '../Common/ErrorAlert';
 
-const InvoiceHistory = ({ onViewDetails }) => {
+const InvoiceHistory = ({ onEditInvoice }) => {
   const { invoices, loading, error, fetchInvoices } = useInvoices();
   const navigate = useNavigate();
+  const [editingInvoiceId, setEditingInvoiceId] = useState(null);
 
   useEffect(() => {
     fetchInvoices();
@@ -20,6 +21,15 @@ const InvoiceHistory = ({ onViewDetails }) => {
       month: 'short',
       day: 'numeric',
     });
+  };
+
+  const handleEditInvoice = async (invoiceId) => {
+    setEditingInvoiceId(invoiceId);
+    try {
+      await onEditInvoice(invoiceId);
+    } finally {
+      setEditingInvoiceId(null);
+    }
   };
 
   return (
@@ -54,6 +64,13 @@ const InvoiceHistory = ({ onViewDetails }) => {
                     {invoice.items?.length || 0}
                   </td>
                   <td className="py-4 text-center">
+                    <button
+                      onClick={() => handleEditInvoice(invoice.id)}
+                      disabled={editingInvoiceId !== null}
+                      className="btn-primary text-sm px-3 py-1 mr-2"
+                    >
+                      {editingInvoiceId === invoice.id ? 'Loading...' : 'Edit'}
+                    </button>
                     <button
                       onClick={() => navigate(`/billing/invoices/${invoice.id}`)}
                       className="btn-secondary text-sm px-3 py-1"

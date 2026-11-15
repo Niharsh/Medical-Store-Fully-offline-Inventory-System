@@ -7,9 +7,10 @@ export const PurchaseBillsProvider = ({ children }) => {
   const [summary, setSummary] = useState({ total_purchases: 0, total_paid: 0, total_due: 0, bill_count: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [summaryError, setSummaryError] = useState(null);
 
   // Fetch all purchase bills from SQLite via IPC
-  const fetchPurchaseBills = useCallback(async (params = {}) => {
+  const fetchPurchaseBills = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -23,7 +24,10 @@ export const PurchaseBillsProvider = ({ children }) => {
       }
 
       const bills = response.data?.results || response.data || [];
-      setPurchaseBills(Array.isArray(bills) ? bills : []);
+      if (!Array.isArray(bills)) {
+        throw new Error('Invalid purchase bills response');
+      }
+      setPurchaseBills(bills);
     } catch (err) {
       const message = err.message || 'Failed to fetch purchase bills';
       setError(message);
@@ -35,9 +39,8 @@ export const PurchaseBillsProvider = ({ children }) => {
   }, []);
 
   // Fetch purchase summary from SQLite via IPC
-  const fetchSummary = useCallback(async (period = 'month', date = null) => {
-    setLoading(true);
-    setError(null);
+  const fetchSummary = useCallback(async (period = 'month') => {
+    setSummaryError(null);
     try {
       if (!window?.api?.getPurchaseOverview) {
         throw new Error('window.api.getPurchaseOverview not available');
@@ -59,7 +62,7 @@ export const PurchaseBillsProvider = ({ children }) => {
       };
       setSummary(sanitizedData);
     } catch (err) {
-      setError(err.message || 'Failed to fetch purchase summary');
+      setSummaryError(err.message || 'Failed to fetch purchase summary');
       console.error('[PurchaseBillsContext] fetchSummary error:', err);
       // Set safe defaults on error
       setSummary({
@@ -68,8 +71,6 @@ export const PurchaseBillsProvider = ({ children }) => {
         total_due: 0,
         bill_count: 0,
       });
-    } finally {
-      setLoading(false);
     }
   }, []);
 
@@ -91,6 +92,27 @@ export const PurchaseBillsProvider = ({ children }) => {
     } catch (err) {
       setError(err.message || 'Failed to create purchase bill');
       console.error('[PurchaseBillsContext] createPurchaseBill error:', err);
+      throw err;
+    }
+  }, []);
+
+  const createPurchaseBillFromImport = useCallback(async (billData) => {
+    try {
+      if (!window?.api?.createPurchaseBillFromImport) {
+        throw new Error('window.api.createPurchaseBillFromImport not available');
+      }
+
+      const response = await window.api.createPurchaseBillFromImport(billData);
+      if (!response?.success) {
+        throw new Error(response?.message || 'Failed to import purchase bill');
+      }
+
+      const bill = response.data;
+      setPurchaseBills((previousBills) => [bill, ...previousBills]);
+      return bill;
+    } catch (err) {
+      setError(err.message || 'Failed to import purchase bill');
+      console.error('[PurchaseBillsContext] createPurchaseBillFromImport error:', err);
       throw err;
     }
   }, []);
@@ -154,9 +176,11 @@ export const PurchaseBillsProvider = ({ children }) => {
       summary,
       loading,
       error,
+      summaryError,
       fetchPurchaseBills,
       fetchSummary,
       createPurchaseBill,
+      createPurchaseBillFromImport,
       updatePurchaseBill,
       deletePurchaseBill,
       searchPurchaseBills

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { useShopDetails } from "../../context/ShopDetailsContext";
 
 const ShopDetails = () => {
+  const { saveShopDetails } = useShopDetails();
   const [form, setForm] = useState({
     shop_name: "",
     owner_name: "",
@@ -10,7 +12,6 @@ const ShopDetails = () => {
     dl_number: "",
   });
 
-  const [fetchedData, setFetchedData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState({ type: "", text: "" });
@@ -36,12 +37,10 @@ const ShopDetails = () => {
             gst_number: response.data.gst_number || "",
             dl_number: response.data.dl_number || "",
           };
-          setFetchedData(response.data);
           setForm(shopData);
         }
       } catch (err) {
         console.log("[ShopDetails] No existing shop profile, starting fresh", err);
-        setFetchedData(null);
       } finally {
         setLoading(false);
       }
@@ -60,41 +59,17 @@ const ShopDetails = () => {
     setMessage({ type: "", text: "" });
 
     try {
-      if (!window?.api?.saveSettings) {
-        throw new Error('window.api.saveSettings not available');
-      }
-
-      // Prepare payload with current form state
       const payload = {
-        shop_name: form.shop_name || fetchedData?.shop_name || "",
-        owner_name: form.owner_name || fetchedData?.owner_name || "",
-        phone: form.phone || fetchedData?.phone || "",
-        address: form.address || fetchedData?.address || "",
-        gst_number: form.gst_number || fetchedData?.gst_number || "",
-        dl_number: form.dl_number || fetchedData?.dl_number || "",
+        shop_name: form.shop_name,
+        owner_name: form.owner_name,
+        phone: form.phone,
+        address: form.address,
+        gst_number: form.gst_number,
+        dl_number: form.dl_number,
       };
 
-      console.log('[ShopDetails] Calling saveSettings with:', payload);
-      const response = await window.api.saveSettings(payload);
-      console.log('[ShopDetails] saveSettings response:', response);
-
-      if (response && response.success === false) {
-        throw new Error(response.message || 'Save failed');
-      }
-
-      // Update local state with the response from IPC
-      if (response && response.data) {
-        const updatedData = {
-          shop_name: response.data.shop_name || "",
-          owner_name: response.data.owner_name || "",
-          phone: response.data.phone || "",
-          address: response.data.address || "",
-          gst_number: response.data.gst_number || "",
-          dl_number: response.data.dl_number || "",
-        };
-        setFetchedData(response.data);
-        setForm(updatedData);
-      }
+      const updatedData = await saveShopDetails(payload);
+      setForm(updatedData);
 
       // Show success message
       setMessage({
@@ -193,39 +168,6 @@ const ShopDetails = () => {
           {saving ? "Saving..." : "Save Changes"}
         </button>
       </form>
-
-      {/* Admin Recovery Code (Local, optional) */}
-      <div className="mt-6 p-4 bg-yellow-50 border border-yellow-200 rounded">
-        <h4 className="font-semibold mb-2">Admin Recovery Code (Optional)</h4>
-        <p className="text-sm text-gray-700 mb-3">Store an admin recovery code on this machine for offline password recovery. This is stored locally and is not sent to the server.</p>
-        <div className="flex gap-2">
-          <input
-            className="input flex-1"
-            name="admin_code"
-            placeholder="Enter admin recovery code"
-            value={form.admin_code || ''}
-            onChange={handleChange}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              if (form.admin_code && form.admin_code.trim()) {
-                localStorage.setItem('admin_recovery_code', form.admin_code.trim());
-                setMessage({ type: 'success', text: 'Admin Recovery Code saved locally.' });
-                setTimeout(() => setMessage({ type: '', text: '' }), 3000);
-                setForm({ ...form, admin_code: '' });
-              } else {
-                localStorage.removeItem('admin_recovery_code');
-                setMessage({ type: 'success', text: 'Admin Recovery Code removed.' });
-                setTimeout(() => setMessage({ type: '', text: '' }), 3000);
-              }
-            }}
-            className="btn-primary"
-          >
-            Save
-          </button>
-        </div>
-      </div>
     </div>
   );
 };

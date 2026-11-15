@@ -5,12 +5,14 @@ import ProductTypeManager from '../components/Product/ProductTypeManager';
 import HSNManager from '../components/Product/HSNManager';
 import ErrorAlert from '../components/Common/ErrorAlert';
 import ShopDetails from "../components/Settings/ShopDetails";
+import { useAuth } from '../context/AuthContext';
 
 
 /**
  * Settings Page - Allows owner to manage product types, HSN codes, and other system settings
  */
 const Settings = () => {
+  const { rotateRecoveryKey } = useAuth();
   const { 
     productTypes, 
     hsns,
@@ -30,6 +32,11 @@ const Settings = () => {
   const [backupStatus, setBackupStatus] = useState('idle'); // 'idle', 'backing up', 'restoring', 'success', 'error'
   const [backupMessage, setBackupMessage] = useState('');
   const [showRestoreConfirm, setShowRestoreConfirm] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [recoveryKey, setRecoveryKey] = useState('');
+  const [recoveryKeyMessage, setRecoveryKeyMessage] = useState('');
+  const [recoveryKeyError, setRecoveryKeyError] = useState('');
+  const [isUpdatingRecoveryKey, setIsUpdatingRecoveryKey] = useState(false);
 
   // Load product types and HSN codes on mount
   useEffect(() => {
@@ -158,6 +165,35 @@ const Settings = () => {
     setBackupMessage('');
   };
 
+  const handleUpdateRecoveryKey = async (event) => {
+    event.preventDefault();
+    setRecoveryKeyError('');
+    setRecoveryKeyMessage('');
+    setRecoveryKey('');
+    setIsUpdatingRecoveryKey(true);
+    try {
+      const newKey = await rotateRecoveryKey(currentPassword);
+      setRecoveryKey(newKey);
+      setRecoveryKeyMessage(
+        'New key created. Save it now; it will not be shown again. Any previous key is no longer valid.',
+      );
+      setCurrentPassword('');
+    } catch (err) {
+      setRecoveryKeyError(err.message || 'Could not update recovery key');
+    } finally {
+      setIsUpdatingRecoveryKey(false);
+    }
+  };
+
+  const handleCopyRecoveryKey = async () => {
+    try {
+      await navigator.clipboard.writeText(recoveryKey);
+      setRecoveryKeyMessage('Recovery key copied. Store it somewhere safe.');
+    } catch {
+      setRecoveryKeyError('Could not copy the key. Select and copy it manually.');
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -199,6 +235,57 @@ const Settings = () => {
           onHSNDeleted={handleDeleteHSN}
           loading={loading}
         />
+      </div>
+
+      <div className="card">
+        <h3 className="text-lg font-semibold mb-2">Password Recovery Key</h3>
+        <p className="text-sm text-gray-600 mb-4">
+          Create or replace this computer&apos;s offline recovery key. Your current
+          password is required. Save the new key securely; it is displayed only
+          once and the previous key will stop working.
+        </p>
+        {recoveryKeyError && (
+          <ErrorAlert
+            error={recoveryKeyError}
+            onDismiss={() => setRecoveryKeyError('')}
+          />
+        )}
+        {recoveryKeyMessage && (
+          <p className="mb-3 p-3 rounded bg-blue-50 border border-blue-200 text-blue-800 text-sm">
+            {recoveryKeyMessage}
+          </p>
+        )}
+        {recoveryKey && (
+          <div className="mb-4 p-3 bg-amber-50 border border-amber-300 rounded">
+            <code className="block break-all select-all text-sm">{recoveryKey}</code>
+            <button
+              type="button"
+              onClick={handleCopyRecoveryKey}
+              className="mt-3 px-3 py-2 bg-amber-700 text-white rounded hover:bg-amber-800 text-sm"
+            >
+              Copy recovery key
+            </button>
+          </div>
+        )}
+        <form onSubmit={handleUpdateRecoveryKey} className="flex flex-col sm:flex-row gap-3">
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(event) => setCurrentPassword(event.target.value)}
+            placeholder="Current password"
+            aria-label="Current password"
+            required
+            className="flex-1 px-3 py-2 border border-gray-300 rounded"
+          />
+          <button
+            type="submit"
+            disabled={isUpdatingRecoveryKey}
+            className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-gray-400"
+          >
+            {isUpdatingRecoveryKey ? 'Updating...' : 'Create / Replace Key'}
+          </button>
+        </form>
       </div>
 
       {/* Database Management Section */}

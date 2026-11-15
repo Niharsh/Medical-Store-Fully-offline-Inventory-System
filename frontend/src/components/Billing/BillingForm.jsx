@@ -1,24 +1,58 @@
-import React, { useState } from 'react';
-import { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useInvoices } from '../../context/InvoiceContext';
 import { useProducts } from '../../context/ProductContext';
 import ErrorAlert from '../Common/ErrorAlert';
 
 
-const BillingForm = ({ onBillingComplete }) => {
-  const { createInvoice, error: invoiceError } = useInvoices();
+const BillingForm = ({ onBillingComplete, editingInvoice, onCancelEdit }) => {
+  const { createInvoice, updateInvoice, error: invoiceError } = useInvoices();
   const { products, fetchProducts } = useProducts();
   const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(false);
   const [billItems, setBillItems] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [searchResults, setSearchResults] = useState([]);
+  const [showSearchResults, setShowSearchResults] = useState(false);
+  const [saveCustomer, setSaveCustomer] = useState(false);
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [formData, setFormData] = useState({
     customer_name: '',
     customer_phone: '',
     customer_dl_number: '',
     customer_address: '',
-    notes: '',
+    review_note: '',
     discount_percent: '',
+    amount_paid: '',
   });
+
+  useEffect(() => {
+    if (!editingInvoice) return;
+
+    setFormData({
+      customer_name: editingInvoice.customer_name || '',
+      customer_phone: editingInvoice.customer_phone || '',
+      customer_dl_number: editingInvoice.customer_dl_number || '',
+      customer_address: editingInvoice.customer_address || '',
+      review_note: '',
+      discount_percent: String(editingInvoice.discount_percent ?? ''),
+      amount_paid: String(editingInvoice.amount_paid ?? editingInvoice.total_amount ?? ''),
+    });
+    setBillItems((editingInvoice.items || []).map(item => ({
+      product_id: String(item.product_id || ''),
+      batch_number: item.batch_number || '',
+      quantity: String(item.quantity || ''),
+      original_selling_rate: String(item.original_selling_rate ?? item.selling_rate ?? ''),
+      selling_rate: String(item.selling_rate ?? ''),
+      mrp: String(item.mrp ?? ''),
+      hsn_code: item.hsn_code || '',
+      expiry_date: item.expiry_date || '',
+      discount_percent: String(item.discount_percent ?? ''),
+      gst_percent: String(item.gst_percent ?? ''),
+      is_return: item.is_return === 1 || item.is_return === true,
+      return_reason: item.return_reason || '',
+    })));
+  }, [editingInvoice]);
+
   useEffect(() => {
     console.log('📋 BillingForm useEffect: products.length =', products.length);
     if (products.length === 0) {
@@ -28,6 +62,28 @@ const BillingForm = ({ onBillingComplete }) => {
       console.log('📋 BillingForm: Products already loaded:', products.map(p => ({ id: p.id, name: p.name, hsn: p.hsn, gst_rate: p.gst_rate, batches: p.batches?.length || 0 })));
     }
   }, [products, fetchProducts]);
+
+  // Fetch customers on mount
+  useEffect(() => {
+    const fetchCustomers = async () => {
+      try {
+        if (!window?.api?.getCustomers) {
+          console.log('⚠️ BillingForm: window.api.getCustomers not available');
+          return;
+        }
+        const response = await window.api.getCustomers();
+        if (response?.success && response?.data?.customers) {
+          setCustomers(response.data.customers);
+          console.log('✅ BillingForm: Loaded', response.data.customers.length, 'customers');
+        } else {
+          console.warn('⚠️ BillingForm: Failed to load customers:', response?.message);
+        }
+      } catch (err) {
+        console.error('❌ BillingForm: Error fetching customers:', err);
+      }
+    };
+    fetchCustomers();
+  }, []);
 
 
   const handleAddItem = () => {
@@ -100,6 +156,63 @@ const BillingForm = ({ onBillingComplete }) => {
     setBillItems(billItems.filter((_, i) => i !== index));
   };
 
+  const handleSelectCustomer = (customerId) => {
+    setSelectedCustomerId(customerId);
+    if (customerId) {
+      const customer = customers.find(c => c.id === parseInt(customerId));
+      if (customer) {
+        setFormData({
+          ...formData,
+          customer_name: customer.customer_name || customer.name || '',
+          customer_phone: customer.phone || '',
+          customer_dl_number: customer.dl_number || '',
+          customer_address: customer.address || '',
+          review_note: customer.review_note || '',
+        });
+        setShowSearchResults(false);
+        console.log('✅ BillingForm: Auto-filled customer details from:', customer.customer_name || customer.name);
+      }
+    }
+  };
+
+  const handleCustomerNameChange = (value) => {
+    setFormData({
+      ...formData,
+      customer_name: value,
+      review_note: selectedCustomerId ? '' : formData.review_note,
+    });
+    setSelectedCustomerId('');
+    
+    // Show search results if query length >= 1
+    if (value.length >= 1) {
+      const filtered = customers.filter(c => 
+        (c.customer_name && c.customer_name.toLowerCase().includes(value.toLowerCase())) ||
+        (c.name && c.name.toLowerCase().includes(value.toLowerCase())) ||
+        (c.phone && c.phone.includes(value))
+      );
+      setSearchResults(filtered);
+      setShowSearchResults(true);
+    } else {
+      setShowSearchResults(false);
+      setSearchResults([]);
+    }
+  };
+
+  const handleSelectSearchResult = (customer) => {
+    setFormData({
+      ...formData,
+      customer_name: customer.customer_name || customer.name || '',
+      customer_phone: customer.phone || '',
+      customer_dl_number: customer.dl_number || '',
+      customer_address: customer.address || '',
+      review_note: customer.review_note || '',
+    });
+    setSelectedCustomerId(customer.id);
+    setShowSearchResults(false);
+    setSearchResults([]);
+    console.log('✅ BillingForm: Selected customer from search:', customer.customer_name || customer.name);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setFormError('');
@@ -132,8 +245,10 @@ const BillingForm = ({ onBillingComplete }) => {
         customer_phone: formData.customer_phone || "",
         customer_dl_number: formData.customer_dl_number || "",
         customer_address: formData.customer_address || "",
-        notes: formData.notes,
         discount_percent: parseFloat(formData.discount_percent) || 0,
+        amount_paid: formData.amount_paid.trim() === ''
+          ? ''
+          : parseFloat(formData.amount_paid),
         items: billItems.map(item => ({
           product_id: parseInt(item.product_id),
           batch_number: item.batch_number,
@@ -153,35 +268,86 @@ const BillingForm = ({ onBillingComplete }) => {
       console.log('📤 BillingForm: Customer address value:', formData.customer_address);
       console.log('📤 BillingForm: Sending invoice payload:', JSON.stringify(invoiceData, null, 2));
 
-      const newInvoice = await createInvoice(invoiceData);
-      console.log('✅ BillingForm: Invoice created successfully:', newInvoice);
+      const savedInvoice = editingInvoice
+        ? await updateInvoice(editingInvoice.id, invoiceData)
+        : await createInvoice(invoiceData);
+      console.log(
+        editingInvoice ? '✅ BillingForm: Invoice updated successfully:' : '✅ BillingForm: Invoice created successfully:',
+        savedInvoice,
+      );
+
+      // Save customer if checkbox is checked
+      const selectedCustomer = customers.find(
+        customer => customer.id === parseInt(selectedCustomerId, 10),
+      );
+      const reviewNoteChanged =
+        selectedCustomer &&
+        (selectedCustomer.review_note || '') !== formData.review_note;
+      if (saveCustomer || reviewNoteChanged) {
+        try {
+          const customerData = {
+            name: formData.customer_name,
+            phone: formData.customer_phone || '',
+            dl_number: formData.customer_dl_number || '',
+            address: formData.customer_address || '',
+            review_note: formData.review_note || '',
+          };
+          console.log('💾 BillingForm: Saving customer data:', customerData);
+          const response = await window.api.saveCustomer(customerData);
+          if (response?.success) {
+            console.log('✅ BillingForm: Customer saved successfully, id:', response?.data?.id);
+            // Refresh customer list
+            try {
+              const customersResponse = await window.api.getCustomers();
+              if (customersResponse?.success && customersResponse?.data?.customers) {
+                setCustomers(customersResponse.data.customers);
+                console.log('✅ BillingForm: Customer list refreshed:', customersResponse.data.customers.length, 'customers');
+              } else {
+                console.warn('⚠️ BillingForm: Failed to refresh customers:', customersResponse?.message);
+              }
+            } catch (fetchErr) {
+              console.error('❌ BillingForm: Error refreshing customer list:', fetchErr);
+            }
+          } else {
+            console.warn('⚠️ BillingForm: Failed to save customer:', response?.message);
+            alert('Could not save customer: ' + (response?.message || 'Unknown error'));
+          }
+        } catch (err) {
+          console.error('❌ BillingForm: Error saving customer:', err);
+          alert('Error saving customer: ' + err.message);
+          // Don't throw error - invoice was already created successfully
+        }
+      }
 
       // Reset form
       setBillItems([]);
+      setSaveCustomer(false);
+      setSelectedCustomerId('');
       setFormData({
         customer_name: '',
         customer_phone: '',
         customer_dl_number: '',
         customer_address: '',
-        notes: '',
+        review_note: '',
         discount_percent: '',
+        amount_paid: '',
       });
 
       // Refetch products to ensure inventory quantities are current
       // This prevents stale product selections in the form
-      console.log('🔄 BillingForm: Refetching products after invoice creation');
+      console.log('🔄 BillingForm: Refetching products after invoice save');
       await fetchProducts();
 
       if (onBillingComplete) {
-        onBillingComplete(newInvoice);
+        onBillingComplete(savedInvoice);
       }
     } catch (err) {
-      console.error('❌ BillingForm: Error creating invoice:', err);
+      console.error('❌ BillingForm: Error saving invoice:', err);
       console.error('  Response data:', err.response?.data);
       console.error('  Status:', err.response?.status);
       
       // ✅ Enhanced error handling for backend validation errors
-      let errorMessage = 'Failed to create bill';
+      let errorMessage = editingInvoice ? 'Failed to update bill' : 'Failed to create bill';
       
       if (err.response?.data) {
         const data = err.response.data;
@@ -233,7 +399,21 @@ const BillingForm = ({ onBillingComplete }) => {
 
   return (
     <form onSubmit={handleSubmit} className="card">
-      <h2 className="section-header-lg">Create Invoice</h2>
+      <div className="flex items-center justify-between gap-4">
+        <h2 className="section-header-lg">
+          {editingInvoice ? `Edit Invoice #${editingInvoice.id}` : 'Create Invoice'}
+        </h2>
+        {editingInvoice && (
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            className="btn-secondary"
+            disabled={loading}
+          >
+            Cancel Edit
+          </button>
+        )}
+      </div>
 
       {(formError || invoiceError) && (
         <ErrorAlert error={formError || invoiceError} onDismiss={() => setFormError('')} />
@@ -241,16 +421,44 @@ const BillingForm = ({ onBillingComplete }) => {
 
       {/* Customer Details */}
       <h3 className="section-subheader">Customer Information</h3>
+
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-        <div className="form-group">
+        <div className="form-group relative">
           <label className="form-label form-label-required">Customer Name</label>
           <input
             type="text"
             value={formData.customer_name}
-            onChange={(e) => setFormData({ ...formData, customer_name: e.target.value })}
+            onChange={(e) => handleCustomerNameChange(e.target.value)}
+            onFocus={() => formData.customer_name.length >= 1 && setShowSearchResults(true)}
             className="input-field"
             placeholder="Enter customer name"
+            autoComplete="off"
           />
+          
+          {/* Search Results Dropdown */}
+          {showSearchResults && searchResults.length > 0 && (
+            <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-300 rounded-lg shadow-lg z-10 max-h-48 overflow-y-auto">
+              {searchResults.map(customer => (
+                <div
+                  key={customer.id}
+                  onClick={() => handleSelectSearchResult(customer)}
+                  className="px-4 py-2 hover:bg-blue-50 cursor-pointer border-b last:border-b-0"
+                >
+                  <div className="font-medium text-gray-900">{customer.customer_name || customer.name}</div>
+                  <div className="text-sm text-gray-500">
+                    {customer.phone ? `📞 ${customer.phone}` : ''} 
+                    {customer.dl_number ? ` | DL: ${customer.dl_number}` : ''}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {showSearchResults && searchResults.length === 0 && formData.customer_name.length >= 1 && (
+            <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-300 rounded-lg shadow-lg z-10 p-3 text-center text-gray-500 text-sm">
+              No matching customers. Will be saved as new.
+            </div>
+          )}
         </div>
 
         <div className="form-group">
@@ -287,14 +495,15 @@ const BillingForm = ({ onBillingComplete }) => {
         </div>
 
         <div className="form-group">
-          <label className="form-label">Notes</label>
-          <input
-            type="text"
-            value={formData.notes}
-            onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-            className="input-field"
-            placeholder="Optional notes"
+          <label className="form-label">Review Note (private reminder)</label>
+          <textarea
+            rows={2}
+            value={formData.review_note}
+            onChange={(e) => setFormData({ ...formData, review_note: e.target.value })}
+            className="input-field bg-yellow-100"
+            placeholder="Private reminder for this customer"
           />
+          <p className="text-xs text-gray-500 mt-1">Saved with customer details and not included on the bill.</p>
         </div>
 
         <div className="form-group">
@@ -309,6 +518,19 @@ const BillingForm = ({ onBillingComplete }) => {
             className="input-field"
             placeholder="Optional discount percentage"
           />
+        </div>
+
+        <div className="form-group">
+          <label className="flex items-center gap-2 cursor-pointer mt-8">
+            <input
+              type="checkbox"
+              checked={saveCustomer}
+              onChange={(e) => setSaveCustomer(e.target.checked)}
+              className="w-4 h-4"
+            />
+            <span className="text-sm font-medium text-gray-700">💾 Save customer details</span>
+          </label>
+          <p className="text-xs text-gray-500 mt-1">Save this customer to quickly select them in future bills</p>
         </div>
       </div>
 
@@ -331,7 +553,12 @@ const BillingForm = ({ onBillingComplete }) => {
           {billItems.map((item, index) => {
             const selectedProduct = products.find(p => p.id === parseInt(item.product_id));
             // ✅ FILTER: Show only batches with quantity > 0
-            const availableBatches = (selectedProduct?.batches || []).filter(b => b.quantity > 0);
+            const availableBatches = (selectedProduct?.batches || []).filter(batch =>
+              batch.quantity > 0 || editingInvoice?.items?.some(invoiceItem =>
+                Number(invoiceItem.product_id) === Number(selectedProduct?.id) &&
+                invoiceItem.batch_number === batch.batch_number
+              )
+            );
             const itemTotal = item.quantity && item.selling_rate ? (parseInt(item.quantity) * parseFloat(item.selling_rate)).toFixed(2) : '0.00';
 
             return (
@@ -395,7 +622,7 @@ const BillingForm = ({ onBillingComplete }) => {
                       type="number"
                       value={item.quantity}
                       onChange={(e) => handleItemChange(index, 'quantity', e.target.value)}
-                      className="input-field text-sm"
+                      className="input-field text-sm hide-number-controls"
                       min="1"
                       placeholder="Qty"
                     />
@@ -414,7 +641,7 @@ const BillingForm = ({ onBillingComplete }) => {
                       type="number"
                       value={item.selling_rate}
                       onChange={(e) => handleItemChange(index, 'selling_rate', e.target.value)}
-                      className={`input-field text-sm ${
+                      className={`input-field text-sm hide-number-controls ${
                         item.selling_rate && item.original_selling_rate && 
                         Math.abs(parseFloat(item.selling_rate) - parseFloat(item.original_selling_rate)) > 0.01
                           ? 'bg-amber-50 border-amber-300'
@@ -568,6 +795,21 @@ const BillingForm = ({ onBillingComplete }) => {
               <span className="text-xs text-gray-500">(Calculated before backend confirmation)</span>
             </div>
           </div>
+          <div className="mt-4 max-w-sm">
+            <label className="form-label">Amount Paid (₹)</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={formData.amount_paid}
+              onChange={(e) => setFormData({ ...formData, amount_paid: e.target.value })}
+              className="input-field hide-number-controls"
+              placeholder="Leave blank to mark fully paid"
+            />
+            <p className="text-xs text-gray-500 mt-1">
+              Enter the amount received now. Leave blank to mark the full invoice as paid.
+            </p>
+          </div>
         </div>
       )}
 
@@ -577,7 +819,9 @@ const BillingForm = ({ onBillingComplete }) => {
           disabled={loading || billItems.length === 0}
           className="btn-primary"
         >
-          {loading ? '⏳ Creating...' : '✓ Create Invoice'}
+          {loading
+            ? (editingInvoice ? '⏳ Updating...' : '⏳ Creating...')
+            : (editingInvoice ? '✓ Update Invoice' : '✓ Create Invoice')}
         </button>
         {billItems.length === 0 && (
           <span className="text-sm text-gray-500 py-2">Add items to create an invoice</span>

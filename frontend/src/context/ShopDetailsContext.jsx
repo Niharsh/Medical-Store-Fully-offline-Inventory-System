@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
 const ShopDetailsContext = createContext();
 
@@ -6,6 +6,31 @@ export const ShopDetailsProvider = ({ children }) => {
   const [shop, setShop] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const saveShopDetails = useCallback(async (shopData) => {
+    if (!window?.api?.saveSettings) {
+      throw new Error('window.api.saveSettings not available');
+    }
+
+    const response = await window.api.saveSettings(shopData);
+    if (response?.success === false) {
+      throw new Error(response.message || 'Failed to save shop settings');
+    }
+
+    const settings = response?.data || shopData;
+    const updatedShop = {
+      shop_name: settings.shop_name ?? 'Medical Store',
+      owner_name: settings.owner_name ?? '',
+      phone: settings.phone ?? '',
+      address: settings.address ?? '',
+      gst_number: settings.gst_number ?? '',
+      dl_number: settings.dl_number ?? '',
+    };
+
+    setShop(updatedShop);
+    setError('');
+    return updatedShop;
+  }, []);
 
   useEffect(() => {
     const fetchShopDetails = async () => {
@@ -55,7 +80,7 @@ export const ShopDetailsProvider = ({ children }) => {
   }, []);
 
   return (
-    <ShopDetailsContext.Provider value={{ shop, loading, error }}>
+    <ShopDetailsContext.Provider value={{ shop, loading, error, saveShopDetails }}>
       {children}
     </ShopDetailsContext.Provider>
   );

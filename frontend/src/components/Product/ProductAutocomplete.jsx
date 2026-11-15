@@ -6,7 +6,7 @@ import React, { useState, useEffect, useRef } from 'react';
  * Features:
  * - Receives products from props (ProductContext) - no local loading
  * - Real-time local filtering as user types
- * - Case-insensitive startsWith() search on product name
+ * - Case-insensitive substring search on product name
  * - NO backend calls on keypress
  * - Select from dropdown to trigger edit
  * - Keyboard navigation (arrow keys, Enter, Escape)
@@ -30,10 +30,11 @@ const ProductAutocomplete = ({ products = [], onSelectProduct, isLoading, result
       return;
     }
 
-    // Perform local filtering using startsWith (case-insensitive)
+    // Match the search term anywhere in the product name (case-insensitive)
     const searchTerm = inputValue.trim().toLowerCase();
     const filtered = products.filter(product =>
-      product.name.toLowerCase().startsWith(searchTerm)
+      typeof product.name === 'string' &&
+      product.name.toLowerCase().includes(searchTerm)
     );
 
     console.log(`🔍 Local filter: "${inputValue}" → ${filtered.length} results`);

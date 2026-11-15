@@ -10,7 +10,6 @@ Small medical shops need a simple, dependable system that works even when intern
 
 - Fast billing and invoice generation
 - Batch-based inventory and expiry management
-- Offline password recovery for local access when email is unavailable
 
 ---
 
@@ -42,11 +41,13 @@ Small medical shops need a simple, dependable system that works even when intern
 - **Record supplier purchases** (supplier name, bill number, date, contact)
 - **Automatic stock updates** when purchase entries are created
 - **Purchase history** with search and filtering
+- **Offline purchase invoice import** for bill photos, with editable OCR review
+  and explicit confirmation before purchase and stock records are saved. Batch
+  number and expiry must be entered manually when they are not printed.
 
 ### Shop Profile Management
 
 - **Shop details** (name, address, contact) used across invoices and reports
-- **Local Admin Recovery Code** (optional) stored in browser for offline password recovery
 
 ---
 
@@ -126,10 +127,32 @@ medical-store-inventory-system/
 - Batch-based quantity tracking with expiry alerts
 - Invoice creation, printing (thermal/A4) with tax calculations
 - Purchase entry form with automatic stock updates
-- Shop settings and local admin recovery codes
+- Shop settings management
 
 The application runs entirely locally using SQLite; no network or cloud services are
 required once installed.
+
+## 💾 Local data storage
+
+On Windows, the database and app data are stored outside the installation folder at
+`%APPDATA%\Choudhary Medical Store`. App updates therefore do not replace inventory
+or invoice data. On first launch after this storage change, an existing database in
+the previous app-data folder is migrated automatically when the new database does
+not already exist.
+
+Printed invoice PDFs are saved under
+`%APPDATA%\Choudhary Medical Store\Downloaded Invoices`; automatic database backups
+are kept in the `backups` subfolder.
+
+### Offline password recovery
+
+While signed in, open **Settings & Management → Password Recovery Key** and
+create a key using your current password. Save the displayed key somewhere
+secure; it is shown only once. Creating a replacement invalidates the previous
+key. If you forget the password, use **Forgot Password** on the login screen and
+enter the saved key. The key hash is stored locally with the owner account; no
+online service or shared developer password is used. Password recovery is not
+available until a key has been created.
 
 ---
 
@@ -161,4 +184,3 @@ This project is released under the MIT License.
 ## 🙋‍♂️ Author
 
 Niharsh
-

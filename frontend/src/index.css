@@ -89,6 +89,17 @@
     @apply bg-gray-100 cursor-not-allowed;
   }
 
+  .hide-number-controls {
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+
+  .hide-number-controls::-webkit-inner-spin-button,
+  .hide-number-controls::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
   .form-group {
     @apply space-y-2;
   }
@@ -179,10 +190,10 @@ body.printing-invoice .invoice-control-bar {
     display: block !important;
   }
 
-  /* Half A4 page size */
+  /* Half A4 (A5) page size */
   @page {
-    size: 148mm 210mm portrait;
-    margin: 3mm;
+    size: A5 portrait;
+    margin: 0;
   }
 
   html, body {
@@ -193,4 +204,3 @@ body.printing-invoice .invoice-control-bar {
     font-size: 7.5px !important;
   }
 }
-
