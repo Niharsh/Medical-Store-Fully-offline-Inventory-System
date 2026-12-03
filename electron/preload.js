@@ -91,6 +91,11 @@ contextBridge.exposeInMainWorld("api", {
   saveCustomer: (customerData) =>
     ipcRenderer.invoke("save-customer", customerData),
   getCustomers: () => ipcRenderer.invoke("get-customers"),
+  getCustomerDirectory: () => ipcRenderer.invoke("get-customer-directory"),
+  updateCustomer: (customerId, customerData) =>
+    ipcRenderer.invoke("update-customer", customerId, customerData),
+  openWhatsApp: (phone) => ipcRenderer.invoke("open-whatsapp", phone),
+  callCustomer: (phone) => ipcRenderer.invoke("call-customer", phone),
   getCustomerById: (customerId) =>
     ipcRenderer.invoke("get-customer-by-id", customerId),
   deleteCustomer: (customerId) =>

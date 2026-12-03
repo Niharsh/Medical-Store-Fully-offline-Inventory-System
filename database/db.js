@@ -245,6 +245,7 @@ async function initializeDatabase() {
   const invoiceColumns = await all("PRAGMA table_info(invoices)");
   const hasAmountPaid = invoiceColumns.some((column) => column.name === "amount_paid");
   const hasAmountDue = invoiceColumns.some((column) => column.name === "amount_due");
+  const hasCustomerId = invoiceColumns.some((column) => column.name === "customer_id");
   if (!hasAmountPaid) {
     await run(
       "ALTER TABLE invoices ADD COLUMN amount_paid REAL NOT NULL DEFAULT 0",
@@ -258,6 +259,9 @@ async function initializeDatabase() {
     await run(
       "UPDATE invoices SET amount_due = MAX(total_amount - amount_paid, 0)",
     );
+  }
+  if (!hasCustomerId) {
+    await run("ALTER TABLE invoices ADD COLUMN customer_id INTEGER");
   }
 
   await run(`
@@ -339,8 +343,17 @@ async function initializeDatabase() {
         phone TEXT,
         dl_number TEXT,
         address TEXT,
+        billing_gstin TEXT,
+        billing_state TEXT,
+        discount_percent REAL DEFAULT 0,
+        shipping_contact_name TEXT,
+        shipping_phone TEXT,
+        shipping_address TEXT,
+        shipping_gstin TEXT,
+        shipping_state TEXT,
         review_note TEXT,
         is_frequent INTEGER DEFAULT 0,
+        is_deleted INTEGER NOT NULL DEFAULT 0,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(name, phone)
@@ -434,6 +447,96 @@ async function initializeDatabase() {
     }
   }
 
+  let customerColumnNames = (await all("PRAGMA table_info(customers)")).map(
+    (column) => column.name,
+  );
+  const additionalCustomerColumns = [
+    ["billing_gstin", "TEXT"],
+    ["billing_state", "TEXT"],
+    ["discount_percent", "REAL DEFAULT 0"],
+    ["shipping_contact_name", "TEXT"],
+    ["shipping_phone", "TEXT"],
+    ["shipping_address", "TEXT"],
+    ["shipping_gstin", "TEXT"],
+    ["shipping_state", "TEXT"],
+    ["is_deleted", "INTEGER NOT NULL DEFAULT 0"],
+  ];
+  for (const [columnName, columnDefinition] of additionalCustomerColumns) {
+    if (!customerColumnNames.includes(columnName)) {
+      await run(
+        `ALTER TABLE customers ADD COLUMN ${columnName} ${columnDefinition}`,
+      );
+      customerColumnNames.push(columnName);
+    }
+  }
+  if (customerColumnNames.includes("customer_name")) {
+    db.transaction(() => {
+      const legacyCustomers = all(`
+        SELECT *
+        FROM customers
+        WHERE customer_name IS NOT NULL
+          AND TRIM(customer_name) != ''
+          AND (name IS NULL OR TRIM(name) = '' OR LOWER(TRIM(name)) = 'unknown')
+      `);
+
+      for (const legacyCustomer of legacyCustomers) {
+        const name = legacyCustomer.customer_name.trim();
+        const phone = (legacyCustomer.phone || "").trim();
+        const existingCustomer = get(
+          `SELECT id FROM customers
+           WHERE id != ? AND LOWER(TRIM(name)) = LOWER(?)
+             AND COALESCE(TRIM(phone), '') = ?
+             AND LOWER(TRIM(COALESCE(address, ''))) = LOWER(TRIM(?))`,
+          [legacyCustomer.id, name, phone, legacyCustomer.address || ""],
+        );
+
+        if (existingCustomer) {
+          run(
+            `UPDATE customers SET
+               dl_number = CASE WHEN TRIM(COALESCE(dl_number, '')) = '' THEN ? ELSE dl_number END,
+               address = CASE WHEN TRIM(COALESCE(address, '')) = '' THEN ? ELSE address END,
+               billing_gstin = CASE WHEN TRIM(COALESCE(billing_gstin, '')) = '' THEN ? ELSE billing_gstin END,
+               billing_state = CASE WHEN TRIM(COALESCE(billing_state, '')) = '' THEN ? ELSE billing_state END,
+               discount_percent = CASE WHEN COALESCE(discount_percent, 0) = 0 THEN ? ELSE discount_percent END,
+               shipping_contact_name = CASE WHEN TRIM(COALESCE(shipping_contact_name, '')) = '' THEN ? ELSE shipping_contact_name END,
+               shipping_phone = CASE WHEN TRIM(COALESCE(shipping_phone, '')) = '' THEN ? ELSE shipping_phone END,
+               shipping_address = CASE WHEN TRIM(COALESCE(shipping_address, '')) = '' THEN ? ELSE shipping_address END,
+               shipping_gstin = CASE WHEN TRIM(COALESCE(shipping_gstin, '')) = '' THEN ? ELSE shipping_gstin END,
+               shipping_state = CASE WHEN TRIM(COALESCE(shipping_state, '')) = '' THEN ? ELSE shipping_state END,
+               review_note = CASE WHEN TRIM(COALESCE(review_note, '')) = '' THEN ? ELSE review_note END,
+               is_deleted = MIN(COALESCE(is_deleted, 0), ?)
+             WHERE id = ?`,
+            [
+              legacyCustomer.dl_number || "",
+              legacyCustomer.address || "",
+              legacyCustomer.billing_gstin || "",
+              legacyCustomer.billing_state || "",
+              legacyCustomer.discount_percent || 0,
+              legacyCustomer.shipping_contact_name || "",
+              legacyCustomer.shipping_phone || "",
+              legacyCustomer.shipping_address || "",
+              legacyCustomer.shipping_gstin || "",
+              legacyCustomer.shipping_state || "",
+              legacyCustomer.review_note || "",
+              legacyCustomer.is_deleted || 0,
+              existingCustomer.id,
+            ],
+          );
+          run("UPDATE invoices SET customer_id = ? WHERE customer_id = ?", [
+            existingCustomer.id,
+            legacyCustomer.id,
+          ]);
+          run("DELETE FROM customers WHERE id = ?", [legacyCustomer.id]);
+        } else {
+          run("UPDATE customers SET name = ? WHERE id = ?", [
+            name,
+            legacyCustomer.id,
+          ]);
+        }
+      }
+    })();
+  }
+
   // Owner account management (single-owner offline app)
   await run(`
     CREATE TABLE IF NOT EXISTS owners (
@@ -461,6 +564,13 @@ async function initializeDatabase() {
 async function getDatabase() {
   if (!db) await initializeDatabase();
   return db;
+}
+
+function closeDatabase() {
+  if (db?.open) {
+    db.close();
+    db = null;
+  }
 }
 
 // Product functions
@@ -1355,14 +1465,45 @@ async function deleteInvoice(id) {
   })();
 }
 
+function findCustomerId(name, phone) {
+  const normalizedName = String(name || "").trim();
+  if (!normalizedName) return null;
+  const customer = get(
+    `SELECT id FROM customers
+     WHERE LOWER(TRIM(name)) = LOWER(?) AND COALESCE(TRIM(phone), '') = ?`,
+    [normalizedName, String(phone || "").trim()],
+  );
+  return customer?.id || null;
+}
+
+function invoiceCustomerIdentityChanged(invoice, invoiceData) {
+  return (
+    String(invoice.customer_name || "").trim() !==
+      String(invoiceData.customer_name || "").trim() ||
+    String(invoice.customer_phone || "").trim() !==
+      String(invoiceData.customer_phone || "").trim()
+  );
+}
+
 async function updateInvoice(id, invoiceData) {
   await getDatabase();
 
   if (!Array.isArray(invoiceData.items)) {
+    const invoice = await get(
+      "SELECT id, customer_id, customer_name, customer_phone FROM invoices WHERE id = ?",
+      [id],
+    );
+    if (!invoice) {
+      throw new Error(`Invoice ${id} not found`);
+    }
+    const customerId = invoiceCustomerIdentityChanged(invoice, invoiceData)
+      ? findCustomerId(invoiceData.customer_name, invoiceData.customer_phone)
+      : invoice.customer_id;
     await run(
       `UPDATE invoices SET
         customer_name = ?, customer_phone = ?, customer_dl_number = ?,
-        customer_address = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+        customer_address = ?, notes = ?, customer_id = ?,
+        updated_at = CURRENT_TIMESTAMP
         WHERE id = ?`,
       [
         invoiceData.customer_name || "",
@@ -1370,6 +1511,7 @@ async function updateInvoice(id, invoiceData) {
         invoiceData.customer_dl_number || "",
         invoiceData.customer_address || "",
         invoiceData.notes || "",
+        customerId,
         id,
       ],
     );
@@ -1378,7 +1520,8 @@ async function updateInvoice(id, invoiceData) {
 
   db.transaction(() => {
     const invoice = get(
-      "SELECT id, amount_paid FROM invoices WHERE id = ?",
+      `SELECT id, amount_paid, customer_id, customer_name, customer_phone
+       FROM invoices WHERE id = ?`,
       [id],
     );
     if (!invoice) {
@@ -1475,12 +1618,15 @@ async function updateInvoice(id, invoiceData) {
       throw new Error("Amount paid must be between 0 and the invoice total");
     }
     const amountDue = Math.max(totalAmount - amountPaid, 0);
+    const customerId = invoiceCustomerIdentityChanged(invoice, invoiceData)
+      ? findCustomerId(invoiceData.customer_name, invoiceData.customer_phone)
+      : invoice.customer_id;
 
     run(
       `UPDATE invoices SET
         customer_name = ?, customer_phone = ?, customer_dl_number = ?,
         customer_address = ?, notes = ?, discount_percent = ?, total_amount = ?,
-        amount_paid = ?, amount_due = ?,
+        amount_paid = ?, amount_due = ?, customer_id = ?,
         updated_at = CURRENT_TIMESTAMP
         WHERE id = ?`,
       [
@@ -1493,6 +1639,7 @@ async function updateInvoice(id, invoiceData) {
         totalAmount,
         amountPaid,
         amountDue,
+        customerId,
         id,
       ],
     );
@@ -2521,6 +2668,8 @@ async function saveCustomer(customerData) {
   await getDatabase();
   try {
     const { name, phone, dl_number, address, review_note } = customerData;
+    const hasLegacyCustomerName = (await all("PRAGMA table_info(customers)"))
+      .some((column) => column.name === "customer_name");
 
     if (!name || name.trim() === "") {
       throw new Error("Customer name is required");
@@ -2541,25 +2690,30 @@ async function saveCustomer(customerData) {
     let existingCustomer = null;
     if (normalizedPhone) {
       existingCustomer = await get(
-        "SELECT id FROM customers WHERE LOWER(customer_name) = LOWER(?) AND phone = ?",
+        "SELECT id FROM customers WHERE LOWER(name) = LOWER(?) AND phone = ?",
         [name.trim(), normalizedPhone],
       );
     } else {
       existingCustomer = await get(
-        "SELECT id FROM customers WHERE LOWER(customer_name) = LOWER(?) AND (phone IS NULL OR phone = '')",
+        "SELECT id FROM customers WHERE LOWER(name) = LOWER(?) AND (phone IS NULL OR phone = '')",
         [name.trim()],
       );
     }
 
     if (existingCustomer) {
       // Update existing customer
+      const legacyNameUpdate = hasLegacyCustomerName
+        ? "name = ?, customer_name = ?,"
+        : "name = ?,";
       const updateResult = await run(
         `UPDATE customers
-         SET dl_number = ?, address = ?,
+         SET ${legacyNameUpdate} dl_number = ?, address = ?, is_deleted = 0,
              review_note = CASE WHEN ? IS NULL THEN review_note ELSE ? END,
              updated_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
         [
+          name.trim(),
+          ...(hasLegacyCustomerName ? [name.trim()] : []),
           dl_number || "",
           address || "",
           review_note ?? null,
@@ -2576,10 +2730,30 @@ async function saveCustomer(customerData) {
       return existingCustomer.id;
     } else {
       // Create new customer
-      const result = await run(
-        "INSERT INTO customers (customer_name, phone, dl_number, address, review_note) VALUES (?, ?, ?, ?, ?)",
-        [name.trim(), normalizedPhone, dl_number || "", address || "", review_note || ""],
-      );
+      const result = hasLegacyCustomerName
+        ? await run(
+            `INSERT INTO customers
+             (name, customer_name, phone, dl_number, address, review_note)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            [
+              name.trim(),
+              name.trim(),
+              normalizedPhone,
+              dl_number || "",
+              address || "",
+              review_note || "",
+            ],
+          )
+        : await run(
+            "INSERT INTO customers (name, phone, dl_number, address, review_note) VALUES (?, ?, ?, ?, ?)",
+            [
+              name.trim(),
+              normalizedPhone,
+              dl_number || "",
+              address || "",
+              review_note || "",
+            ],
+          );
       console.log("[db] saveCustomer: Created new customer", result.lastID);
       return result.lastID;
     }
@@ -2593,7 +2767,7 @@ async function getCustomers() {
   await getDatabase();
   try {
     const customers = await all(
-      "SELECT * FROM customers ORDER BY customer_name ASC",
+      "SELECT * FROM customers WHERE is_deleted = 0 ORDER BY name COLLATE NOCASE ASC",
     );
     console.log("[db] getCustomers: Retrieved", customers.length, "customers");
     return customers;
@@ -2601,6 +2775,305 @@ async function getCustomers() {
     console.error("[db] getCustomers error:", error);
     throw error;
   }
+}
+
+function getCustomerIdentityKey(customer) {
+  const name = String(customer.name || "").trim().replace(/\s+/g, " ").toLowerCase();
+  const phone = String(customer.phone || "").replace(/\D/g, "");
+  const address = String(customer.address || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+  if (!name || (!phone && !address)) return null;
+  return JSON.stringify([name, phone, address]);
+}
+
+function findCustomerForInvoice(name, phone, address) {
+  const phoneDigits = String(phone || "").replace(/\D/g, "");
+  const nameMatches = all(
+    "SELECT id, is_deleted, name, phone, address FROM customers WHERE LOWER(TRIM(name)) = LOWER(?)",
+    [String(name || "").trim()],
+  ).filter((customer) => String(customer.phone || "").replace(/\D/g, "") === phoneDigits);
+
+  const invoiceIdentity = getCustomerIdentityKey({ name, phone, address });
+  const exactMatch = invoiceIdentity
+    ? nameMatches.find(
+        (customer) => getCustomerIdentityKey(customer) === invoiceIdentity,
+      )
+    : null;
+  if (exactMatch) return exactMatch;
+  return nameMatches.length === 1 ? nameMatches[0] : null;
+}
+
+function mergeCustomerProfiles(primaryId, duplicateId) {
+  const primary = get("SELECT * FROM customers WHERE id = ?", [primaryId]);
+  const duplicate = get("SELECT * FROM customers WHERE id = ?", [duplicateId]);
+  if (!primary || !duplicate) return;
+
+  run(
+    `UPDATE customers SET
+       dl_number = CASE WHEN TRIM(COALESCE(dl_number, '')) = '' THEN ? ELSE dl_number END,
+       billing_gstin = CASE WHEN TRIM(COALESCE(billing_gstin, '')) = '' THEN ? ELSE billing_gstin END,
+       billing_state = CASE WHEN TRIM(COALESCE(billing_state, '')) = '' THEN ? ELSE billing_state END,
+       discount_percent = CASE WHEN COALESCE(discount_percent, 0) = 0 THEN ? ELSE discount_percent END,
+       shipping_contact_name = CASE WHEN TRIM(COALESCE(shipping_contact_name, '')) = '' THEN ? ELSE shipping_contact_name END,
+       shipping_phone = CASE WHEN TRIM(COALESCE(shipping_phone, '')) = '' THEN ? ELSE shipping_phone END,
+       shipping_address = CASE WHEN TRIM(COALESCE(shipping_address, '')) = '' THEN ? ELSE shipping_address END,
+       shipping_gstin = CASE WHEN TRIM(COALESCE(shipping_gstin, '')) = '' THEN ? ELSE shipping_gstin END,
+       shipping_state = CASE WHEN TRIM(COALESCE(shipping_state, '')) = '' THEN ? ELSE shipping_state END,
+       review_note = CASE WHEN TRIM(COALESCE(review_note, '')) = '' THEN ? ELSE review_note END,
+       is_frequent = MAX(COALESCE(is_frequent, 0), ?)
+     WHERE id = ?`,
+    [
+      duplicate.dl_number || "",
+      duplicate.billing_gstin || "",
+      duplicate.billing_state || "",
+      duplicate.discount_percent || 0,
+      duplicate.shipping_contact_name || "",
+      duplicate.shipping_phone || "",
+      duplicate.shipping_address || "",
+      duplicate.shipping_gstin || "",
+      duplicate.shipping_state || "",
+      duplicate.review_note || "",
+      duplicate.is_frequent || 0,
+      primaryId,
+    ],
+  );
+  const mergedPrimary = get("SELECT * FROM customers WHERE id = ?", [primaryId]);
+  run(
+    `UPDATE invoices SET customer_id = ?, customer_name = ?, customer_phone = ?,
+       customer_dl_number = ?, customer_address = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE customer_id = ?`,
+    [
+      primaryId,
+      mergedPrimary.name,
+      mergedPrimary.phone || "",
+      mergedPrimary.dl_number || "",
+      mergedPrimary.address || "",
+      duplicateId,
+    ],
+  );
+  run("DELETE FROM customers WHERE id = ?", [duplicateId]);
+}
+
+function mergeDuplicateCustomerProfiles() {
+  const customers = all(
+    "SELECT * FROM customers WHERE is_deleted = 0 ORDER BY id ASC",
+  );
+  const primaryByIdentity = new Map();
+  for (const customer of customers) {
+    const identity = getCustomerIdentityKey(customer);
+    if (!identity) continue;
+
+    const primaryId = primaryByIdentity.get(identity);
+    if (primaryId) {
+      mergeCustomerProfiles(primaryId, customer.id);
+    } else {
+      primaryByIdentity.set(identity, customer.id);
+    }
+  }
+}
+
+async function getCustomerDirectory() {
+  await getDatabase();
+  const hasLegacyCustomerName = (await all("PRAGMA table_info(customers)"))
+    .some((column) => column.name === "customer_name");
+
+  db.transaction(() => {
+    const unlinkedInvoices = all(
+      `SELECT id, customer_name, customer_phone, customer_dl_number, customer_address
+       FROM invoices
+       WHERE customer_id IS NULL
+       ORDER BY id ASC`,
+    );
+
+    for (const invoice of unlinkedInvoices) {
+      const name = (invoice.customer_name || "").trim();
+      const phone = (invoice.customer_phone || "").trim();
+      if (!name) continue;
+
+      let customer = findCustomerForInvoice(
+        name,
+        phone,
+        invoice.customer_address || "",
+      );
+
+      if (!customer) {
+        const inserted = hasLegacyCustomerName
+          ? run(
+              `INSERT OR IGNORE INTO customers
+               (name, customer_name, phone, dl_number, address)
+               VALUES (?, ?, ?, ?, ?)`,
+              [
+                name,
+                name,
+                phone,
+                invoice.customer_dl_number || "",
+                invoice.customer_address || "",
+              ],
+            )
+          : run(
+              `INSERT OR IGNORE INTO customers (name, phone, dl_number, address)
+               VALUES (?, ?, ?, ?)`,
+              [
+                name,
+                phone,
+                invoice.customer_dl_number || "",
+                invoice.customer_address || "",
+              ],
+            );
+        customer = inserted.changes
+          ? { id: inserted.lastID }
+          : findCustomerForInvoice(
+              name,
+              phone,
+              invoice.customer_address || "",
+            );
+      }
+
+      if (customer) {
+        if (customer.is_deleted) {
+          run("UPDATE customers SET is_deleted = 0 WHERE id = ?", [
+            customer.id,
+          ]);
+        }
+        run("UPDATE invoices SET customer_id = ? WHERE id = ?", [
+          customer.id,
+          invoice.id,
+        ]);
+      }
+    }
+    mergeDuplicateCustomerProfiles();
+  })();
+
+  const customers = await all(
+    "SELECT * FROM customers WHERE is_deleted = 0 ORDER BY name COLLATE NOCASE ASC",
+  );
+  const invoices = await all(
+    `SELECT i.id, i.customer_id, i.created_at, i.total_amount, i.amount_paid,
+            i.amount_due, COUNT(ii.id) AS item_count
+     FROM invoices i
+     LEFT JOIN invoice_items ii ON ii.invoice_id = i.id
+     WHERE i.customer_id IS NOT NULL
+     GROUP BY i.id
+     ORDER BY i.created_at DESC, i.id DESC`,
+  );
+  const invoicesByCustomer = new Map();
+  for (const invoice of invoices) {
+    const customerInvoices = invoicesByCustomer.get(invoice.customer_id) || [];
+    customerInvoices.push(invoice);
+    invoicesByCustomer.set(invoice.customer_id, customerInvoices);
+  }
+
+  return customers.map((customer) => {
+    const customerInvoices = invoicesByCustomer.get(customer.id) || [];
+    return {
+      ...customer,
+      customer_name: customer.name,
+      invoice_count: customerInvoices.length,
+      total_billed: customerInvoices.reduce(
+        (total, invoice) => total + Number(invoice.total_amount || 0),
+        0,
+      ),
+      last_invoice_date: customerInvoices[0]?.created_at || null,
+      invoices: customerInvoices,
+    };
+  });
+}
+
+async function updateCustomer(id, customerData) {
+  await getDatabase();
+  const hasLegacyCustomerName = (await all("PRAGMA table_info(customers)"))
+    .some((column) => column.name === "customer_name");
+  const name = (customerData.name || "").trim();
+  if (!name) {
+    throw new Error("Customer name is required");
+  }
+
+  const phone = (customerData.phone || "").trim();
+  const discountPercent = Number(customerData.discount_percent || 0);
+  if (
+    !Number.isFinite(discountPercent) ||
+    discountPercent < 0 ||
+    discountPercent > 100
+  ) {
+    throw new Error("Customer discount must be between 0 and 100");
+  }
+  const updatedFields = {
+    name,
+    phone,
+    address: customerData.address || "",
+  };
+  const updateTransaction = db.transaction(() => {
+    const existingCustomer = get(
+      "SELECT * FROM customers WHERE id = ? AND is_deleted = 0",
+      [id],
+    );
+    if (!existingCustomer) {
+      throw new Error(`Customer ${id} not found`);
+    }
+
+    const updatedIdentity = getCustomerIdentityKey(updatedFields);
+    if (updatedIdentity) {
+      const possibleDuplicates = all(
+        "SELECT id, name, phone, address FROM customers WHERE id != ?",
+        [id],
+      );
+      for (const duplicate of possibleDuplicates) {
+        if (getCustomerIdentityKey(duplicate) === updatedIdentity) {
+          mergeCustomerProfiles(id, duplicate.id);
+        }
+      }
+    }
+
+    const result = run(
+      `UPDATE customers
+       SET name = ?${hasLegacyCustomerName ? ", customer_name = ?" : ""},
+           phone = ?, dl_number = ?, address = ?,
+           billing_gstin = ?, billing_state = ?, discount_percent = ?,
+           shipping_contact_name = ?, shipping_phone = ?, shipping_address = ?,
+           shipping_gstin = ?, shipping_state = ?, review_note = ?,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND is_deleted = 0`,
+      [
+        name,
+        ...(hasLegacyCustomerName ? [name] : []),
+        phone,
+        customerData.dl_number || "",
+        customerData.address || "",
+        customerData.billing_gstin || "",
+        customerData.billing_state || "",
+        discountPercent,
+        customerData.shipping_contact_name || "",
+        customerData.shipping_phone || "",
+        customerData.shipping_address || "",
+        customerData.shipping_gstin || "",
+        customerData.shipping_state || "",
+        customerData.review_note || "",
+        id,
+      ],
+    );
+    if (result.changes !== 1) {
+      throw new Error(`Customer ${id} not found`);
+    }
+
+    run(
+      `UPDATE invoices
+       SET customer_name = ?, customer_phone = ?, customer_dl_number = ?,
+           customer_address = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE customer_id = ?`,
+      [
+        name,
+        phone,
+        customerData.dl_number || "",
+        customerData.address || "",
+        id,
+      ],
+    );
+  });
+  updateTransaction();
+
+  return getCustomerById(id);
 }
 
 async function getCustomerById(id) {
@@ -2618,8 +3091,14 @@ async function getCustomerById(id) {
 async function deleteCustomer(id) {
   await getDatabase();
   try {
-    await run("DELETE FROM customers WHERE id = ?", [id]);
-    console.log("[db] deleteCustomer: Deleted customer", id);
+    const result = await run(
+      "UPDATE customers SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND is_deleted = 0",
+      [id],
+    );
+    if (result.changes !== 1) {
+      throw new Error(`Customer ${id} not found`);
+    }
+    console.log("[db] deleteCustomer: Archived customer profile", id);
   } catch (error) {
     console.error("[db] deleteCustomer error:", error);
     throw error;
@@ -2631,9 +3110,9 @@ async function searchCustomers(searchQuery) {
   try {
     const query = `
       SELECT * FROM customers 
-      WHERE LOWER(customer_name) LIKE LOWER(?) 
-      OR LOWER(phone) LIKE LOWER(?)
-      ORDER BY customer_name ASC
+      WHERE is_deleted = 0
+      AND (LOWER(name) LIKE LOWER(?) OR LOWER(phone) LIKE LOWER(?))
+      ORDER BY name ASC
       LIMIT 20
     `;
     const searchPattern = `%${searchQuery}%`;
@@ -2654,6 +3133,7 @@ async function searchCustomers(searchQuery) {
 module.exports = {
   initializeDatabase,
   getDatabase,
+  closeDatabase,
   addProduct,
   getProducts,
   getProductById,
@@ -2700,6 +3180,8 @@ module.exports = {
   loginOwner,
   saveCustomer,
   getCustomers,
+  getCustomerDirectory,
+  updateCustomer,
   getCustomerById,
   deleteCustomer,
   searchCustomers,

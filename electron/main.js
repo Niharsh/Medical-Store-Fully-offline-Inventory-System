@@ -1081,6 +1081,56 @@ ipcMain.handle("get-customers", async (event) => {
   }
 });
 
+ipcMain.handle("get-customer-directory", async () => {
+  try {
+    const customers = await db.getCustomerDirectory();
+    return { success: true, message: "", data: { customers } };
+  } catch (err) {
+    console.error("[ipc] get-customer-directory error:", err);
+    return { success: false, message: err.message, data: { customers: [] } };
+  }
+});
+
+ipcMain.handle("update-customer", async (event, customerId, customerData) => {
+  try {
+    const customer = await db.updateCustomer(customerId, customerData);
+    return { success: true, message: "Customer updated", data: { customer } };
+  } catch (err) {
+    console.error("[ipc] update-customer error:", err);
+    return { success: false, message: err.message, data: null };
+  }
+});
+
+ipcMain.handle("open-whatsapp", async (event, phone) => {
+  const phoneDigits = String(phone || "").replace(/\D/g, "");
+  if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+    return { success: false, message: "Enter a valid phone number first" };
+  }
+
+  try {
+    await shell.openExternal(`https://wa.me/${phoneDigits}`);
+    return { success: true };
+  } catch (err) {
+    console.error("[ipc] open-whatsapp error:", err);
+    return { success: false, message: err.message };
+  }
+});
+
+ipcMain.handle("call-customer", async (event, phone) => {
+  const phoneDigits = String(phone || "").replace(/\D/g, "");
+  if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+    return { success: false, message: "Enter a valid phone number first" };
+  }
+
+  try {
+    await shell.openExternal(`tel:${phoneDigits}`);
+    return { success: true };
+  } catch (err) {
+    console.error("[ipc] call-customer error:", err);
+    return { success: false, message: err.message };
+  }
+});
+
 // IPC: get-customer-by-id - fetch customer details
 ipcMain.handle("get-customer-by-id", async (event, customerId) => {
   try {
@@ -1294,6 +1344,8 @@ ipcMain.handle("backup-database", async (event) => {
 
 // IPC: restore-database - Restore database from backup file
 ipcMain.handle("restore-database", async (event) => {
+  let databaseClosed = false;
+
   try {
     console.log("[ipc] restore-database triggered");
     const userDataPath = app.getPath("userData");
@@ -1322,19 +1374,8 @@ ipcMain.handle("restore-database", async (event) => {
 
     // Close database connection before restore
     console.log("[ipc] closing database connection for restore");
-    try {
-      const database = await db.getDatabase();
-      if (database) {
-        await new Promise((resolve, reject) => {
-          database.close((err) => {
-            if (err) reject(err);
-            else resolve();
-          });
-        });
-      }
-    } catch (closeErr) {
-      console.warn("[ipc] error closing database:", closeErr);
-    }
+    await db.closeDatabase();
+    databaseClosed = true;
 
     // Replace current database with backup
     await new Promise((resolve, reject) => {
@@ -1346,13 +1387,29 @@ ipcMain.handle("restore-database", async (event) => {
 
     console.log("[ipc] restore-database successful, relaunching app");
 
-    // Relaunch application to reinitialize database
-    app.relaunch();
-    app.exit(0);
+    // Let Electron send the IPC response before shutting down the renderer.
+    setTimeout(() => {
+      app.relaunch();
+      app.exit(0);
+    }, 500);
 
     return { success: true, message: "Database restored, app will restart" };
   } catch (err) {
     console.error("[ipc] restore-database error:", err);
+    if (databaseClosed) {
+      try {
+        await db.initializeDatabase();
+      } catch (reopenErr) {
+        console.error(
+          "[ipc] failed to reopen database after restore error:",
+          reopenErr,
+        );
+        return {
+          success: false,
+          message: `${err.message}. The database could not be reopened; please restart the app.`,
+        };
+      }
+    }
     return { success: false, message: err.message };
   }
 });

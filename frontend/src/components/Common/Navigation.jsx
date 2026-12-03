@@ -78,6 +78,14 @@ const Navigation = () => {
             </li>
             <li>
               <Link
+                to="/customers"
+                className="hover:text-sky-400 transition-colors"
+              >
+                Customers
+              </Link>
+            </li>
+            <li>
+              <Link
                 to="/settings"
                 className="hover:text-sky-400 transition-colors"
               >

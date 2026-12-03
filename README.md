@@ -36,6 +36,14 @@ Small medical shops need a simple, dependable system that works even when intern
 - **₹NaN handling** guarded so invoices display correctly even when amounts are zero
 - **Print-friendly layouts** for thermal and A4 printing modes
 
+### Customer Management
+
+- **Customer directory** with contact details, addresses, and invoice counts
+- **Invoice history** with links to view each customer's invoices
+- **Customer profiles** for billing/shipping addresses, GSTINs, states, discounts, and notes
+- **WhatsApp and phone-call actions**; customer name, phone, license, and address edits update linked invoices
+- **Customer profile deletion** hides the profile while retaining its invoice history
+
 ### Purchase Management
 
 - **Record supplier purchases** (supplier name, bill number, date, contact)
@@ -113,11 +121,23 @@ medical-store-inventory-system/
 4. **Build for distribution**
 
    ```bash
-   npm run build
+   npm run dist
    ```
 
-   Outputs packaged desktop binaries under `dist-electron/` (Windows, macOS, Linux builds
-   depending on configuration).
+   On Windows, this creates an installer and a portable executable under
+   `dist-electron/`.
+
+### Build Windows executables on GitHub
+
+The **Build Windows executables** workflow can build both files on a GitHub-hosted
+Windows runner. Run it manually from the repository's **Actions** tab to download
+the executables as a workflow artifact. To publish downloadable release assets,
+push a version tag such as `v1.0.0`; the workflow creates a GitHub release with
+the installer and portable executable attached.
+
+The executables are unsigned. Windows may show a security warning when they are
+downloaded or launched; building on GitHub does not remove that warning. Trusted
+code-signing requires a code-signing certificate.
 
 ---
 
@@ -126,6 +146,7 @@ medical-store-inventory-system/
 - **Offline-first billing & inventory** tailored for single medical shops
 - Batch-based quantity tracking with expiry alerts
 - Invoice creation, printing (thermal/A4) with tax calculations
+- Customer directory with invoice history and WhatsApp contact
 - Purchase entry form with automatic stock updates
 - Shop settings management
 
