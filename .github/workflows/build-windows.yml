@@ -32,8 +32,11 @@ jobs:
         run: npm ci
         working-directory: frontend
 
-      - name: Build Windows installer and portable app
-        run: npm run dist
+      - name: Build frontend
+        run: npm run build
+
+      - name: Package Windows installer and portable app
+        run: npx electron-builder --publish never
 
       - name: Upload executables
         uses: actions/upload-artifact@v4
